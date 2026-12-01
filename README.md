@@ -99,3 +99,16 @@ cd backend
 python -m pytest tests/test_security.py -q   # 20 passed
 ```
 
+# Cách chạy bằng docker:
+Chạy các lệnh sau ở terminal thư mục gốc dự án:
+docker compose up -d --build
+docker compose ps
+Sau đó truy cập http://0.0.0.0:8000 qua bất kì trình duyệt nào.
+Lưu ý: Cách trên cần có docker.
+
+# Cách chạy bằng uvicorn thuần:
+Cài đủ thư viện trong requirements.txt
+Terminal bash ở thư mục backend: uvicorn app.main:app --host 127.0.0.1 --port 8000
+Terminal bash ở frontend: npm run dev
+Log sẽ trả về 1 cái link ở port 8000 (hoặc là port khác không nhớ nữa). Truy cập link đó qua bất kì trình duyệt nào là được.
+Ở đoạn giữa README có cấp vài tài khoản test để chạy thử, mật khẩu là 123456.

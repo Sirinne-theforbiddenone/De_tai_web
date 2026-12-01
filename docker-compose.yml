@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    container_name: lms-backend
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=sqlite:////app/db/library.db
+      - SECRET_KEY=${SECRET_KEY}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8080}
+    volumes:
+      - ./db_data:/app/db      # Lưu bền vững library.db (+ file -wal, -shm)
+      - ./data:/data:ro        # Để đường dẫn ../data/large_data trong seed.py khớp tự động
+
+  frontend:
+    build: ./frontend
+    container_name: lms-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"              # Dùng cổng 8080 để tránh đụng cổng 80 trên Windows (lên VPS đổi thành 80:80)
+    depends_on:
+      - backend

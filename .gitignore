@@ -1,23 +1,38 @@
-.opencode/
+# Python & môi trường ảo
+venv/
 .venv/
-.env/
-.env
-AGENTS.md
-data/
-opencode.jsonc
-.env.*
-!.env.example
-.graphifyignore
-.agents/
-.scratch/
-backend/library.db*
-frontend/node_modules/
-frontend/dist/
 __pycache__/
 *.py[cod]
-spec.md
-skills-lock.json
-graphify-out/
-.vscode/
-docs/agents/
 .pytest_cache/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Database SQLite & Volume
+*.db
+*.db-wal
+*.db-shm
+db_data/
+
+# Biến môi trường (giữ lại file mẫu)
+.env
+.env/
+.env.*
+!.env.example
+
+# Dataset lớn (bỏ dòng này nếu muốn đẩy CSV lên GitHub)
+data/
+
+# IDE, file nháp & dữ liệu sinh tự động của công cụ AI
+.vscode/
+.scratch/
+graphify-out/
+.opencode/
+.agents/
+opencode.jsonc
+.graphifyignore
+skills-lock.json
+spec.md
+AGENTS.md
+docs/agents/
