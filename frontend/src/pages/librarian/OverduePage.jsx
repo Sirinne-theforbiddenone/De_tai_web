@@ -59,7 +59,7 @@ export default function OverduePage() {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="card-pad flex flex-wrap items-center gap-4 text-sm">
+      <form onSubmit={handleSubmit} className="card-pad enter-top flex flex-wrap items-center gap-4 text-sm">
         <label className="flex items-center gap-2 text-sm text-slate-700">
           Số ngày quá hạn tối thiểu
           <input
@@ -89,7 +89,7 @@ export default function OverduePage() {
 
       {error && <p className="alert-error">{error}</p>}
 
-      <div className="card overflow-x-auto">
+      <div className="card enter-bottom overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="table-head">
             <tr>

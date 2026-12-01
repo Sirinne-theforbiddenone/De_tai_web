@@ -207,7 +207,7 @@ export default function CounterPage() {
             </p>
           )}
 
-          <form className="card-pad space-y-5" onSubmit={submitHandover}>
+          <form className="card-pad enter-top space-y-5" onSubmit={submitHandover}>
             <label className="block text-sm">
               <span className="field-label">Phiếu sẵn sàng nhận</span>
               <select
@@ -303,7 +303,7 @@ export default function CounterPage() {
         </div>
       ) : (
         <section className="space-y-5">
-          <form className="card-pad space-y-4" onSubmit={scanForReturn}>
+          <form className="card-pad enter-top space-y-4" onSubmit={scanForReturn}>
             <h2 className="text-lg font-semibold text-slate-900">
               Quét mã để nhận trả sách
             </h2>
@@ -366,7 +366,7 @@ export default function CounterPage() {
           )}
 
           {lookup && (
-            <div className="card-pad space-y-4">
+            <div className="card-pad enter-bottom space-y-4">
               <h2 className="text-lg font-semibold text-slate-900">
                 Thông tin phiếu mượn
               </h2>

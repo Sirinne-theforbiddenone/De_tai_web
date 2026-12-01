@@ -194,7 +194,7 @@ export default function MyLoansPage() {
         </p>
       )}
 
-      <div className="flex gap-2 border-b">
+      <div className="flex gap-2 border-b enter-top">
         <button
           type="button"
           onClick={() => setTab('active')}
@@ -220,11 +220,11 @@ export default function MyLoansPage() {
       </div>
 
       {loans.length === 0 ? (
-        <p className="card p-8 text-center text-slate-500">
+        <p className="card enter-bottom p-8 text-center text-slate-500">
           {tab === 'active' ? 'Bạn chưa có yêu cầu mượn nào.' : 'Không có lịch sử trong 3 tháng gần nhất.'}
         </p>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-4 enter-bottom">
           {loans.map((loan) => (
             <LoanCard
               key={loan.MaPhieu}

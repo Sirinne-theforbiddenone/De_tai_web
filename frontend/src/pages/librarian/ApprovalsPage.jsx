@@ -200,7 +200,7 @@ export default function ApprovalsPage() {
       )}
 
       <form
-        className="card-pad flex flex-wrap items-end gap-3 text-sm"
+        className="card-pad enter-top flex flex-wrap items-end gap-3 text-sm"
         onSubmit={applyFilters}
       >
         <label className="w-40">
@@ -288,7 +288,7 @@ export default function ApprovalsPage() {
         </button>
       </div>
 
-      <div className="card overflow-x-auto">
+      <div className="card enter-bottom overflow-x-auto">
         <table className="w-full border-collapse text-sm">
           <thead className="table-head">
             <tr>

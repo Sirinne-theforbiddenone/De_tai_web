@@ -91,7 +91,7 @@ export default function BookDetailPage() {
   ]
 
   return (
-    <section className="screen-section space-y-6">
+    <section className="space-y-6">
       <Link
         to="/student/books"
         className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 transition hover:text-primary"
@@ -99,7 +99,7 @@ export default function BookDetailPage() {
         ← Quay lại danh sách
       </Link>
 
-      <div className="card overflow-hidden">
+      <div className="card enter-top overflow-hidden">
         <div className="grid gap-8 p-6 sm:p-8 md:grid-cols-12">
           <div className="flex flex-col items-center md:col-span-4">
             <div
@@ -214,7 +214,7 @@ export default function BookDetailPage() {
         </div>
       </div>
 
-      <div className="card overflow-hidden">
+      <div className="card enter-bottom overflow-hidden">
         <h2 className="border-b border-slate-200 px-6 py-4 text-base font-bold text-slate-900">
           Bản sao trong kho
         </h2>

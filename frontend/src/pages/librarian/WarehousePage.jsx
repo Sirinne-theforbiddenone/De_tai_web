@@ -415,7 +415,7 @@ export default function WarehousePage() {
         </p>
       )}
 
-      <div className="card-pad">
+      <div className="card-pad enter-top">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-900">Nhập sách hàng loạt</h2>
@@ -537,7 +537,7 @@ export default function WarehousePage() {
         </form>
       </div>
 
-      <div className="card overflow-x-auto">
+      <div className="card enter-bottom overflow-x-auto">
         <table className="w-full border-collapse text-sm">
           <thead className="table-head">
             <tr>

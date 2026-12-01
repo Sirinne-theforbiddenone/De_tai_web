@@ -74,7 +74,7 @@ export default function BookSearchPage() {
   const items = result?.items ?? []
 
   return (
-    <section className="screen-section space-y-6">
+    <section className="space-y-6">
       <div>
         <h1 className="page-title">Tra cứu tài liệu &amp; Yêu cầu mượn sách</h1>
         <p className="page-subtitle">
@@ -82,7 +82,7 @@ export default function BookSearchPage() {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="card-pad">
+      <form onSubmit={handleSubmit} className="card-pad enter-top">
         <div className="grid gap-4 md:grid-cols-12 md:items-end">
           <div className="md:col-span-5">
             <label className="field-label" htmlFor="title">
@@ -197,7 +197,7 @@ export default function BookSearchPage() {
           {items.map((book) => (
             <article
               key={book.MaDauSach}
-              className="card flex gap-4 p-4 transition hover:border-blue-200 hover:shadow-md"
+              className="card stagger-item flex gap-4 p-4 transition hover:border-blue-200 hover:shadow-md"
             >
               <div
                 className={`flex aspect-[3/4] w-24 shrink-0 flex-col justify-between rounded-lg bg-gradient-to-br p-3 text-white shadow-sm sm:w-28 ${coverGradientFor(
@@ -265,12 +265,14 @@ export default function BookSearchPage() {
       )}
 
       {result && (
-        <Pagination
-          page={result.page}
-          totalPages={result.total_pages}
-          total={result.total}
-          onPageChange={setPage}
-        />
+        <div className="enter-bottom">
+          <Pagination
+            page={result.page}
+            totalPages={result.total_pages}
+            total={result.total}
+            onPageChange={setPage}
+          />
+        </div>
       )}
     </section>
   )
