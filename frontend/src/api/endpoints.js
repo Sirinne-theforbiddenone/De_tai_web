@@ -19,8 +19,10 @@ export const endpoints = {
 
   // Ticket 06: librarian approvals.
   listLoans: (params) => client.get('/loans', { params }),
-  approveLoan: (maPhieu) =>
-    client.post(`/loans/${encodeURIComponent(maPhieu)}/approve`),
+  approveLoan: (maPhieu, hanTra) =>
+    client.post(`/loans/${encodeURIComponent(maPhieu)}/approve`, {
+      han_tra: hanTra,
+    }),
   readyLoan: (maPhieu) => client.post(`/loans/${encodeURIComponent(maPhieu)}/ready`),
   rejectLoan: (maPhieu, lyDoTuChoi) =>
     client.post(`/loans/${encodeURIComponent(maPhieu)}/reject`, {

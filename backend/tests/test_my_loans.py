@@ -9,8 +9,9 @@ touched.
 Covered behaviour:
   * A student sees only own active loans plus non-expired history; MaSV comes
     exclusively from the JWT.
-  * Self-cancel works only in ChoDuyet, sets the fixed reason and releases every
-    linked copy; another student's loan returns 403 regardless of the body.
+  * Self-cancel works while the request is ChoDuyet, DangChuanBi or SanSangNhan
+    (any state before handover), sets the fixed reason and releases every linked
+    copy; another student's loan returns 403 regardless of the body.
   * Notifications are scoped to the recipient, expose an unread count and can
     be marked read only by their owner.
 """
@@ -299,6 +300,51 @@ def test_cancel_pending_loan_sets_da_huy_and_releases_copy(api_client, seeded_en
 
     detail = api_client.get(f"/api/books/{AVAILABLE_BOOK}", headers=headers)
     assert detail.json()["available_copies"] == 2
+
+
+# ********************************************************************
+# Purpose: Verify a student may withdraw a request that is still pending, in
+#          preparation, or already waiting at the counter, and that the reserved
+#          copy returns to CoTheMuon in every case.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loan and assert state.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+@pytest.mark.parametrize("status", ["ChoDuyet", "DangChuanBi", "SanSangNhan"])
+def test_cancel_is_allowed_until_handover(api_client, seeded_engine, status):
+    copy = "BS-VN000001-01"
+    with Session(seeded_engine) as session:
+        session.add(
+            PhieuMuon(
+                MaPhieu="PM-CXL",
+                NgayYeuCau=datetime.now(),
+                MaSV="SV001",
+                TrangThai=status,
+            )
+        )
+        session.flush()
+        session.add(
+            ChiTietPhieuMuon(
+                MaPhieu="PM-CXL",
+                MaBanSao=copy,
+                TrangThaiTra="ChuaTra",
+                TienPhat=0,
+                TrangThaiPhat="KhongPhat",
+            )
+        )
+        session.get(BanSaoSach, copy).TinhTrang = "DangGiuCho"
+        session.commit()
+
+    headers = auth_header(api_client, "sv01@student.edu.vn")
+    response = api_client.post("/api/loans/PM-CXL/cancel", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["TrangThai"] == "DaHuy"
+
+    with Session(seeded_engine) as session:
+        assert session.get(PhieuMuon, "PM-CXL").TrangThai == "DaHuy"
+        assert session.get(BanSaoSach, copy).TinhTrang == "CoTheMuon"
 
 
 # ********************************************************************

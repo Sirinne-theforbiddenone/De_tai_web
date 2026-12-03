@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from ..database import get_db
 from ..schemas.dto import (
+    ApproveRequestDTO,
     BorrowRequestDTO,
     BorrowResponseDTO,
     BulkActionRequestDTO,
@@ -326,6 +327,11 @@ LOAN_ERRORS: dict[str, tuple[int, str, str]] = {
         loan_service.REASON_REQUIRED,
         "Lý do từ chối không được để trống.",
     ),
+    loan_service.INVALID_DUE_DATE: (
+        status.HTTP_400_BAD_REQUEST,
+        loan_service.INVALID_DUE_DATE,
+        "Hạn trả không hợp lệ. Vui lòng chọn ngày từ hôm nay trở đi.",
+    ),
 }
 
 
@@ -408,11 +414,14 @@ def bulk_action(
 @router.post("/{ma_phieu}/approve", response_model=LoanActionDTO)
 def approve_loan(
     ma_phieu: str,
+    payload: ApproveRequestDTO,
     current_user: dict[str, Any] = Depends(get_current_staff),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        return loan_service.approve_loan(db, ma_phieu, current_user["user_id"])
+        return loan_service.approve_loan(
+            db, ma_phieu, current_user["user_id"], payload.han_tra
+        )
     except loan_service.LoanError as exc:
         raise _loan_error(exc) from exc
 

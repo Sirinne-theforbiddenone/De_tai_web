@@ -137,7 +137,8 @@ def test_lookup_valid_card_previews_zero_fine(api_client, seeded_engine):
     assert body["MaPhieu"] == VALID_LOAN
     assert body["OverdueDays"] > 0
     assert body["IsCardExpired"] is False
-    assert body["OverdueFine"] == 0
+    # Lateness is fined regardless of card validity under the current rule.
+    assert body["OverdueFine"] == body["OverdueDays"] * OVERDUE_FINE_PER_DAY
 
 
 # ********************************************************************
@@ -191,8 +192,11 @@ def test_lookup_requires_staff(api_client):
 # Author: Sirinne
 # last modified:
 # ********************************************************************
-def test_late_return_with_valid_card_is_free(api_client, seeded_engine):
+def test_late_return_with_valid_card_charges_fine(api_client, seeded_engine):
     staff = auth_header(api_client, STAFF_EMAIL)
+    with Session(seeded_engine) as session:
+        expected_days = (date.today() - session.get(PhieuMuon, VALID_LOAN).HanTra).days
+
     response = api_client.post(
         "/api/loans/counter/return",
         json={
@@ -204,9 +208,10 @@ def test_late_return_with_valid_card_is_free(api_client, seeded_engine):
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["OverdueDays"] > 0
-    assert body["TienPhat"] == 0
-    assert body["TrangThaiPhat"] == "KhongPhat"
+    assert body["OverdueDays"] == expected_days
+    assert body["OverdueFine"] == expected_days * OVERDUE_FINE_PER_DAY
+    assert body["TienPhat"] == expected_days * OVERDUE_FINE_PER_DAY
+    assert body["TrangThaiPhat"] == "ChuaThanhToan"
     assert body["TrangThaiTra"] == "DaTra"
     assert body["LoanTrangThai"] == "DaTraHet"
     assert body["NgayTra"] == date.today().isoformat()
@@ -214,8 +219,8 @@ def test_late_return_with_valid_card_is_free(api_client, seeded_engine):
     item = first_item(seeded_engine, VALID_LOAN)
     assert item.TrangThaiTra == "DaTra"
     assert item.NgayTra == date.today()
-    assert item.TienPhat == 0
-    assert item.TrangThaiPhat == "KhongPhat"
+    assert item.TienPhat == expected_days * OVERDUE_FINE_PER_DAY
+    assert item.TrangThaiPhat == "ChuaThanhToan"
     with Session(seeded_engine) as session:
         assert session.get(BanSaoSach, VALID_COPY).TinhTrang == "CoTheMuon"
         assert session.get(PhieuMuon, VALID_LOAN).TrangThai == "DaTraHet"
@@ -288,8 +293,10 @@ def test_damaged_return_charges_half_cover(api_client, seeded_engine):
     )
     assert response.status_code == 200
     body = response.json()
+    # The fixture is 5 days overdue, so the condition fee carries that on top.
+    overdue = body["OverdueDays"] * OVERDUE_FINE_PER_DAY
     assert body["ConditionFee"] == int(DEFAULT_COVER_PRICE * 0.5)
-    assert body["TienPhat"] == int(DEFAULT_COVER_PRICE * 0.5)
+    assert body["TienPhat"] == int(DEFAULT_COVER_PRICE * 0.5) + overdue
     assert body["TrangThaiTra"] == "DaTra"
     assert body["TinhTrangKhiTra"] == "HuHong"
     assert body["TrangThaiPhat"] == "ChuaThanhToan"
@@ -325,8 +332,9 @@ def test_lost_return_marks_item_mat_and_charges_full_cover(api_client, seeded_en
     )
     assert response.status_code == 200
     body = response.json()
+    overdue = body["OverdueDays"] * OVERDUE_FINE_PER_DAY
     assert body["ConditionFee"] == DEFAULT_COVER_PRICE
-    assert body["TienPhat"] == DEFAULT_COVER_PRICE
+    assert body["TienPhat"] == DEFAULT_COVER_PRICE + overdue
     assert body["TrangThaiTra"] == "Mat"
     assert body["TinhTrangKhiTra"] == "Mat"
     assert body["NgayTra"] is None
@@ -403,7 +411,8 @@ def test_payment_marks_fine_paid_without_touching_return_status(
     item = first_item(seeded_engine, "PM-R-PAY")
     assert item.TrangThaiPhat == "DaThanhToan"
     assert item.TrangThaiTra == "DaTra"
-    assert item.TienPhat == int(DEFAULT_COVER_PRICE * 0.5)
+    # Damaged fee plus the 5 overdue days of the fixture.
+    assert item.TienPhat == int(DEFAULT_COVER_PRICE * 0.5) + 5 * OVERDUE_FINE_PER_DAY
 
 
 # ********************************************************************

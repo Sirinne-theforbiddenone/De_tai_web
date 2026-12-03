@@ -85,6 +85,50 @@ def send_overdue_reminders(db: Session, today: date | None = None) -> int:
 
 
 # ******************************************************************
+# Purpose: Create the overdue fine record for a loan that has passed its due
+#          date without being returned. Every late loan is fined, so the amount
+#          is days * OVERDUE_FINE_PER_DAY and grows with each day the book stays
+#          out. Runs idempotently: an item already carrying an unpaid fine is
+#          updated in place instead of being duplicated.
+# Inputs: db: Database session holding the job's transaction.
+#         today: Reference date; defaults to the current local date.
+# Returns: Number of fine records created or refreshed (committed).
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+def create_overdue_fines(db: Session, today: date | None = None) -> int:
+    today = today or date.today()
+    overdue_items = db.execute(
+        select(ChiTietPhieuMuon, PhieuMuon)
+        .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+        .where(
+            PhieuMuon.TrangThai == "DaNhan",
+            PhieuMuon.HanTra < today,
+            ChiTietPhieuMuon.TrangThaiTra == UNRETURNED_STATUS,
+        )
+        .order_by(ChiTietPhieuMuon.MaPhieu, ChiTietPhieuMuon.MaBanSao)
+    ).all()
+
+    touched = 0
+    for item, loan in overdue_items:
+        days_late = (today - loan.HanTra).days
+        fine = days_late * config.OVERDUE_FINE_PER_DAY
+        # A lost/damaged fee already recorded on this item must not be overwritten.
+        if item.TienPhat == fine and item.TrangThaiPhat == UNPAID_STATUS:
+            continue
+        item.TienPhat = max(item.TienPhat or 0, fine)
+        item.TrangThaiPhat = UNPAID_STATUS
+        reason = (
+            f"Quá hạn {days_late} ngày × {config.OVERDUE_FINE_PER_DAY}đ = {fine}đ"
+        )
+        item.LyDoPhat = f"{item.LyDoPhat}; {reason}" if item.LyDoPhat else reason
+        touched += 1
+    if touched:
+        db.commit()
+    return touched
+
+
+# ******************************************************************
 # Purpose: Reclaim SQLite free space after a cleanup. AUTOCOMMIT is required
 #          because SQLite refuses VACUUM inside an open transaction.
 # Inputs: engine: Engine whose SQLite database should be vacuumed.
@@ -154,9 +198,11 @@ def run_daily_jobs(db: Session | None = None) -> dict[str, Any]:
     session = db if db is not None else SessionLocal()
     try:
         reminders = send_overdue_reminders(session)
+        fines = create_overdue_fines(session)
         cleanup = cleanup_history(session)
         return {
             "reminders_created": reminders,
+            "fines_created": fines,
             "loans_deleted": cleanup["deleted"],
             "vacuumed": cleanup["vacuumed"],
         }

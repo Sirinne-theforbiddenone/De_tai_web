@@ -319,7 +319,7 @@ export default function UsersPage() {
         </p>
       )}
 
-      <div className="card flex flex-wrap gap-2 p-2">
+      <div className="card enter-top flex flex-wrap gap-2 p-2">
         {[
           ['students', 'Sinh viên'],
           ['staff', 'Nhân viên'],
@@ -339,7 +339,7 @@ export default function UsersPage() {
       </div>
 
       {tab === 'students' && (
-        <section className="card-pad">
+        <section className="card-pad enter-bottom">
           <div className="mb-3 flex justify-end">
             <button
               type="button"
@@ -421,7 +421,7 @@ export default function UsersPage() {
       )}
 
       {tab === 'staff' && (
-        <section className="card-pad">
+        <section className="card-pad enter-bottom">
           <div className="mb-3 flex justify-end">
             <button
               type="button"
@@ -507,7 +507,7 @@ export default function UsersPage() {
       )}
 
       {tab === 'logs' && (
-        <section className="space-y-3">
+        <section className="enter-bottom space-y-3">
           <div className="card-pad overflow-x-auto">
             <table className="w-full border-collapse">
               <thead className="table-head">

@@ -11,7 +11,11 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import ESCALATION_OVERDUE_DAYS, HISTORY_RETENTION_DAYS
+from app.config import (
+    ESCALATION_OVERDUE_DAYS,
+    HISTORY_RETENTION_DAYS,
+    OVERDUE_FINE_PER_DAY,
+)
 from app.jobs import scheduler
 from app.models.entities import (
     BanSaoSach,
@@ -144,6 +148,78 @@ def test_daily_reminders_are_deduplicated_per_loan_per_day(seeded_engine):
     assert second == 0
     assert reminder_count(seeded_engine, "PM-SEED-SV002") == 1
     assert reminder_count(seeded_engine, "PM-SEED-SV003") == 1
+
+
+# ********************************************************************
+# Purpose: Verify the daily job opens an unpaid overdue fine on every borrowed
+#          copy that is past its due date, charging days x OVERDUE_FINE_PER_DAY,
+#          and that a second run on the same day does not duplicate the charge.
+# Inputs: seeded_engine: Seeded temporary engine.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_overdue_job_creates_unpaid_fine_once_per_day(seeded_engine):
+    with Session(seeded_engine) as session:
+        loan = session.get(PhieuMuon, "PM-SEED-SV003")
+        days_late = (date.today() - loan.HanTra).days
+        expected = days_late * OVERDUE_FINE_PER_DAY
+
+    with Session(seeded_engine) as session:
+        assert scheduler.create_overdue_fines(session) >= 2
+
+    with Session(seeded_engine) as session:
+        item = session.scalar(
+            select(ChiTietPhieuMuon).where(
+                ChiTietPhieuMuon.MaPhieu == "PM-SEED-SV003"
+            )
+        )
+        assert item.TienPhat == expected
+        assert item.TrangThaiPhat == "ChuaThanhToan"
+        assert "Quá hạn" in item.LyDoPhat
+
+    # Re-running on the same day must not duplicate or inflate the charge.
+    with Session(seeded_engine) as session:
+        assert scheduler.create_overdue_fines(session) == 0
+
+    with Session(seeded_engine) as session:
+        item = session.scalar(
+            select(ChiTietPhieuMuon).where(
+                ChiTietPhieuMuon.MaPhieu == "PM-SEED-SV003"
+            )
+        )
+        assert item.TienPhat == expected
+
+
+# ********************************************************************
+# Purpose: Verify the fine accrues with lateness, so a copy that stays out
+#          longer carries a larger charge on the next daily run.
+# Inputs: seeded_engine: Seeded temporary engine.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_overdue_fine_grows_with_days_late(seeded_engine):
+    with Session(seeded_engine) as session:
+        scheduler.create_overdue_fines(session, date.today())
+
+    with Session(seeded_engine) as session:
+        first = session.scalar(
+            select(ChiTietPhieuMuon.TienPhat).where(
+                ChiTietPhieuMuon.MaPhieu == "PM-SEED-SV003"
+            )
+        )
+
+    with Session(seeded_engine) as session:
+        scheduler.create_overdue_fines(session, date.today() + timedelta(days=3))
+
+    with Session(seeded_engine) as session:
+        later = session.scalar(
+            select(ChiTietPhieuMuon.TienPhat).where(
+                ChiTietPhieuMuon.MaPhieu == "PM-SEED-SV003"
+            )
+        )
+    assert later == first + 3 * OVERDUE_FINE_PER_DAY
 
 
 # ********************************************************************

@@ -321,6 +321,15 @@ class LoanActionDTO(BaseModel):
     TrangThai: str
     MaTT: str | None = None
     LyDoTuChoi: str | None = None
+    HanTra: date | None = None
+
+
+class ApproveRequestDTO(BaseModel):
+    """Approval body: the due date the librarian commits to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    han_tra: date
 
 
 class RejectRequestDTO(BaseModel):

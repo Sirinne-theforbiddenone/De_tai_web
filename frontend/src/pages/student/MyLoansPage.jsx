@@ -13,6 +13,8 @@ const LOAN_STATUS_LABELS = {
 }
 
 const RETURN_LABELS = { ChuaTra: 'Chưa trả', DaTra: 'Đã trả', Mat: 'Mất' }
+// A student may withdraw a request until the book is actually handed over.
+const CANCELLABLE = ['ChoDuyet', 'DangChuanBi', 'SanSangNhan']
 const FINE_LABELS = {
   KhongPhat: 'Không phạt',
   ChuaThanhToan: 'Chưa thanh toán',
@@ -114,7 +116,7 @@ function LoanCard({ loan, showStepper, showCancel, onRequestCancel }) {
         ))}
       </ul>
 
-      {showCancel && loan.TrangThai === 'ChoDuyet' && (
+      {showCancel && CANCELLABLE.includes(loan.TrangThai) && (
         <div className="mt-4 text-right">
           <button
             type="button"

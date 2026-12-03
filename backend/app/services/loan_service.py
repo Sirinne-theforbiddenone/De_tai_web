@@ -33,6 +33,9 @@ PENDING_STATUS = "ChoDuyet"
 CANCELLED_STATUS = "DaHuy"
 COMPLETED_STATUS = "DaTraHet"
 CANCEL_REASON = "Sinh viên tự hủy yêu cầu"
+# A student may withdraw a request while it is still pending or already prepared
+# and waiting at the counter, but never after the book has been handed over.
+CANCELLABLE_STATUSES = ("ChoDuyet", "DangChuanBi", "SanSangNhan")
 LOAN_NOT_FOUND = "LOAN_NOT_FOUND"
 CANCEL_FORBIDDEN = "FORBIDDEN"
 CANCEL_INVALID_STATE = "CANCEL_INVALID_STATE"
@@ -217,6 +220,7 @@ def submit_borrow_request(db: Session, ma_dau_sach: str, ma_sv: str) -> dict[str
 
 INVALID_STATE = "INVALID_STATE"
 REASON_REQUIRED = "REASON_REQUIRED"
+INVALID_DUE_DATE = "INVALID_DUE_DATE"
 
 APPROVED_STATUS = "DangChuanBi"
 READY_STATUS = "SanSangNhan"
@@ -225,6 +229,7 @@ LOAN_ERROR_MESSAGES: dict[str, str] = {
     LOAN_NOT_FOUND: "Không tìm thấy phiếu mượn.",
     INVALID_STATE: "Trạng thái phiếu mượn không cho phép thao tác này.",
     REASON_REQUIRED: "Lý do từ chối không được để trống.",
+    INVALID_DUE_DATE: "Hạn trả không hợp lệ. Vui lòng chọn ngày từ hôm nay trở đi.",
 }
 
 
@@ -346,7 +351,8 @@ def _notify_student(db: Session, ma_sv: str, tieu_de: str, noi_dung: str) -> Non
 # ******************************************************************
 # Purpose: Build the compact response returned by each single-loan action.
 # Inputs: loan: The transitioned loan ticket.
-# Returns: Dictionary with the new state, processing staff and rejection reason.
+# Returns: Dictionary with the new state, processing staff, rejection reason and
+#          the due date committed at approval.
 # Author: Sirinne
 # last modified:
 # ******************************************************************
@@ -356,6 +362,7 @@ def _action_result(loan: PhieuMuon) -> dict[str, Any]:
         "TrangThai": loan.TrangThai,
         "MaTT": loan.MaTT,
         "LyDoTuChoi": loan.LyDoTuChoi,
+        "HanTra": loan.HanTra,
     }
 
 
@@ -525,7 +532,7 @@ def cancel_loan(db: Session, ma_phieu: str, ma_sv: str) -> dict[str, Any]:
         raise CancelError(LOAN_NOT_FOUND)
     if loan.MaSV != ma_sv:
         raise CancelError(CANCEL_FORBIDDEN)
-    if loan.TrangThai != PENDING_STATUS:
+    if loan.TrangThai not in CANCELLABLE_STATUSES:
         raise CancelError(CANCEL_INVALID_STATE)
 
     try:
@@ -559,19 +566,28 @@ def cancel_loan(db: Session, ma_phieu: str, ma_sv: str) -> dict[str, Any]:
 
 # ******************************************************************
 # Purpose: Move a pending loan to DangChuanBi and record the handling staff id.
+#          The librarian must supply the due date here, because it is decided at
+#          approval time rather than derived from the handover date.
 # Inputs: db: Database session used for the transition.
 #         ma_phieu: Loan id to approve.
 #         ma_tt: Staff id derived from the authenticated librarian.
-# Returns: Dictionary with the updated loan state.
+#         han_tra: Due date chosen by the librarian; must not precede today.
+# Returns: Dictionary with the updated loan state and the stored due date.
+#          Raises LoanError(INVALID_DUE_DATE) when the date is unusable.
 # Author: Sirinne
 # last modified:
 # ******************************************************************
-def approve_loan(db: Session, ma_phieu: str, ma_tt: str) -> dict[str, Any]:
+def approve_loan(
+    db: Session, ma_phieu: str, ma_tt: str, han_tra: date | None = None
+) -> dict[str, Any]:
     loan = _get_loan(db, ma_phieu)
     if loan.TrangThai != PENDING_STATUS:
         raise LoanError(INVALID_STATE)
+    if han_tra is None or han_tra < date.today():
+        raise LoanError(INVALID_DUE_DATE)
     loan.TrangThai = APPROVED_STATUS
     loan.MaTT = ma_tt
+    loan.HanTra = han_tra
     db.commit()
     return _action_result(loan)
 
@@ -658,7 +674,13 @@ def reject_loan(
 def bulk_action(
     db: Session, ma_phieu_list: list[str], action: str, ma_tt: str
 ) -> dict[str, Any]:
-    handlers = {"approve": approve_loan, "ready": ready_loan}
+    # Bulk approve keeps the 2-3 click flow of REQ-016, so it applies the default
+    # loan period instead of asking for a due date per row.
+    default_due = date.today() + timedelta(days=config.DEFAULT_LOAN_DAYS)
+    handlers = {
+        "approve": lambda d, p, t: approve_loan(d, p, t, default_due),
+        "ready": ready_loan,
+    }
     handler = handlers[action]
     succeeded: list[str] = []
     failed: list[dict[str, str]] = []
@@ -719,7 +741,10 @@ def handover_loan(
     today = date.today()
     loan.TrangThai = HANDOVER_STATUS
     loan.NgayMuon = today
-    loan.HanTra = today + timedelta(days=config.DEFAULT_LOAN_DAYS)
+    # The due date was fixed at approval; only fall back to the default period
+    # for loans approved before the due date became mandatory.
+    if loan.HanTra is None:
+        loan.HanTra = today + timedelta(days=config.DEFAULT_LOAN_DAYS)
     loan.MaTT = ma_tt
     copy = db.get(BanSaoSach, item.MaBanSao)
     copy.TinhTrang = BORROWED_STATUS
@@ -768,18 +793,18 @@ def _overdue_days(loan: PhieuMuon, today: date) -> int:
 
 
 # ********************************************************************
-# Purpose: Apply the critical REQ-008 rule: a late return is fined only when the
-#          student's card has expired; a valid card always means no overdue fee.
+# Purpose: Charge the overdue fee for every late return. The expired-card
+#          exemption from the original REQ-008 was replaced by the current
+#          business rule: lateness is always fined, and an expired card is
+#          instead blocked at borrow-request time (A2_CARD_EXPIRED).
 # Inputs: overdue_days: Whole days past the due date.
-#         is_card_expired: Whether NgayHetHanThe is strictly before today.
+#         is_card_expired: Retained for the lookup DTO; no longer exempts a fine.
 # Returns: Overdue fine in VND (overdue_days * OVERDUE_FINE_PER_DAY or 0).
 # Author: Sirinne
 # last modified:
 # ********************************************************************
 def _overdue_fine(overdue_days: int, is_card_expired: bool) -> int:
-    if overdue_days > 0 and is_card_expired:
-        return overdue_days * config.OVERDUE_FINE_PER_DAY
-    return 0
+    return overdue_days * config.OVERDUE_FINE_PER_DAY
 
 
 # ********************************************************************
@@ -880,8 +905,6 @@ def process_return(
     if condition_fee:
         label = "Hư hỏng" if condition == "HuHong" else "Mất sách"
         reason_parts.append(f"{label}: {condition_fee}đ")
-    if not reason_parts and overdue_days > 0:
-        reason_parts.append("Miễn phí quá hạn do thẻ còn hạn")
     if note and note.strip():
         reason_parts.append(f"Ghi chú: {note.strip()}")
 

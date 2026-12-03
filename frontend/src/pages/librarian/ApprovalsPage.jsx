@@ -28,6 +28,14 @@ function messageOf(error, fallback) {
   return error.response?.data?.detail?.message || fallback
 }
 
+// Default due date offered in the approve dialog: today + 14 days, matching the
+// loan period the backend used before the due date became explicit.
+function defaultDueDate() {
+  const due = new Date()
+  due.setDate(due.getDate() + 14)
+  return due.toISOString().slice(0, 10)
+}
+
 function LoanStatusBadge({ status }) {
   const done = status === 'SanSangNhan' || status === 'DaNhan'
   const tone =
@@ -68,11 +76,21 @@ export default function ApprovalsPage() {
   const [rejectTarget, setRejectTarget] = useState(null)
   const [rejectReason, setRejectReason] = useState('')
   const [rejectError, setRejectError] = useState('')
+  const [approveTarget, setApproveTarget] = useState(null)
+  const [dueDate, setDueDate] = useState('')
+  const [approveError, setApproveError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const loadLoans = useCallback(async () => {
     try {
-      const response = await endpoints.listLoans({ ...applied, page, page_size: pageSize })
+      // Empty filter strings must be omitted: the API parses date_from/date_to as
+      // dates and rejects "" with 422, which would blank the whole list.
+      const params = Object.fromEntries(
+        Object.entries({ ...applied, page, page_size: pageSize }).filter(
+          ([, value]) => value !== '',
+        ),
+      )
+      const response = await endpoints.listLoans(params)
       setItems(response.data.items)
       setTotal(response.data.total)
       setTotalPages(response.data.total_pages)
@@ -115,7 +133,10 @@ export default function ApprovalsPage() {
     try {
       const response = await endpoints.bulkLoanAction(selected, action)
       const { succeeded, failed } = response.data
-      const label = action === 'approve' ? 'duyệt' : 'đánh dấu sẵn sàng'
+      const label =
+        action === 'approve'
+          ? `duyệt (hạn trả mặc định 14 ngày)`
+          : 'đánh dấu sẵn sàng'
       let summary = `Đã ${label} ${succeeded.length} phiếu.`
       if (failed.length) {
         summary += ` ${failed.length} phiếu không hợp lệ: ${failed
@@ -132,21 +153,41 @@ export default function ApprovalsPage() {
     }
   }
 
+  // Approving needs a due date, so it opens a small dialog instead of firing
+  // straight away. Ready stays a one-click action.
+  function openApprove(loan) {
+    setApproveError('')
+    setDueDate(defaultDueDate())
+    setApproveTarget(loan)
+  }
+
+  async function confirmApprove() {
+    if (!dueDate) {
+      setApproveError('Vui lòng chọn hạn trả sách.')
+      return
+    }
+    setApproveError('')
+    setBusy(true)
+    try {
+      await endpoints.approveLoan(approveTarget.MaPhieu, dueDate)
+      setNotice(`Đã duyệt phiếu ${approveTarget.MaPhieu} với hạn trả ${dueDate}.`)
+      setSelected((current) => current.filter((id) => id !== approveTarget.MaPhieu))
+      setApproveTarget(null)
+      await loadLoans()
+    } catch (requestError) {
+      setApproveError(messageOf(requestError, 'Không thể duyệt phiếu mượn.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function runSingle(loan, action) {
     setError('')
     setNotice('')
     setBusy(true)
     try {
-      const call =
-        action === 'approve'
-          ? endpoints.approveLoan(loan.MaPhieu)
-          : endpoints.readyLoan(loan.MaPhieu)
-      await call
-      setNotice(
-        action === 'approve'
-          ? `Đã duyệt phiếu ${loan.MaPhieu}.`
-          : `Đã đánh dấu phiếu ${loan.MaPhieu} sẵn sàng nhận.`,
-      )
+      await endpoints.readyLoan(loan.MaPhieu)
+      setNotice(`Đã đánh dấu phiếu ${loan.MaPhieu} sẵn sàng nhận.`)
       setSelected((current) => current.filter((id) => id !== loan.MaPhieu))
       await loadLoans()
     } catch (requestError) {
@@ -361,7 +402,7 @@ export default function ApprovalsPage() {
                         <button
                           className={LIGHT_BUTTON_CLASS}
                           disabled={busy}
-                          onClick={() => runSingle(loan, 'approve')}
+                          onClick={() => openApprove(loan)}
                         >
                           Duyệt
                         </button>
@@ -432,6 +473,62 @@ export default function ApprovalsPage() {
           </select>
         </label>
       </div>
+
+      {approveTarget && (
+        <div
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Duyệt phiếu mượn"
+        >
+          <div className="card modal-animate w-full max-w-md p-6">
+            <h2 className="text-lg font-semibold text-slate-900">
+              Duyệt phiếu {approveTarget.MaPhieu}
+            </h2>
+            <p className="mt-3 text-sm text-slate-600">
+              Chọn hạn trả sách cho sinh viên {approveTarget.TenSV} (
+              {approveTarget.MaSV}). Hạn trả được chốt tại đây và giữ nguyên khi
+              bàn giao sách.
+            </p>
+            <label className="mt-4 block text-sm">
+              <span className="field-label">Hạn trả sách</span>
+              <input
+                type="date"
+                className={INPUT_CLASS}
+                min={new Date().toISOString().slice(0, 10)}
+                value={dueDate}
+                onChange={(event) => {
+                  setDueDate(event.target.value)
+                  setApproveError('')
+                }}
+              />
+            </label>
+            {approveError && (
+              <p role="alert" className="alert-error mt-3">
+                {approveError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                className={LIGHT_BUTTON_CLASS}
+                disabled={busy}
+                onClick={() => setApproveTarget(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className={BUTTON_CLASS}
+                disabled={busy}
+                onClick={confirmApprove}
+              >
+                {busy ? 'Đang gửi...' : 'Xác nhận duyệt'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {rejectTarget && (
         <div

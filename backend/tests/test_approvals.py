@@ -6,7 +6,7 @@ application data is touched. Direct database assertions verify copy release and
 ThongBao delivery, which are side effects of the HTTP calls.
 """
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -276,8 +276,11 @@ def test_list_loans_filters_by_ma_sv(api_client, seeded_engine):
 def test_approve_moves_to_dang_chuan_bi_and_records_staff(api_client, seeded_engine):
     make_pending_loan(seeded_engine, "PM-APR", "SV001", "BS-VN000001-01")
     staff = auth_header(api_client, STAFF_EMAIL)
+    due = (date.today() + timedelta(days=14)).isoformat()
 
-    response = api_client.post("/api/loans/PM-APR/approve", headers=staff)
+    response = api_client.post(
+        "/api/loans/PM-APR/approve", json={"han_tra": due}, headers=staff
+    )
     assert response.status_code == 200
     assert response.json()["TrangThai"] == "DangChuanBi"
 
@@ -285,6 +288,7 @@ def test_approve_moves_to_dang_chuan_bi_and_records_staff(api_client, seeded_eng
         loan = session.get(PhieuMuon, "PM-APR")
         assert loan.TrangThai == "DangChuanBi"
         assert loan.MaTT == "TT001"
+        assert loan.HanTra == date.today() + timedelta(days=14)
 
 
 # ********************************************************************
@@ -301,7 +305,11 @@ def test_approve_rejects_invalid_state(api_client, seeded_engine):
     )
     staff = auth_header(api_client, STAFF_EMAIL)
 
-    response = api_client.post("/api/loans/PM-APR-BAD/approve", headers=staff)
+    response = api_client.post(
+        "/api/loans/PM-APR-BAD/approve",
+        json={"han_tra": (date.today() + timedelta(days=14)).isoformat()},
+        headers=staff,
+    )
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "INVALID_STATE"
 
@@ -514,6 +522,70 @@ def test_bulk_action_requires_staff(api_client):
 
 
 # ********************************************************************
+# Purpose: Verify approval is refused when the due date is missing or already in
+#          the past, so a librarian cannot approve without committing to one.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the pending loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+@pytest.mark.parametrize("payload", [{}, {"han_tra": "2020-01-01"}])
+def test_approve_requires_a_valid_due_date(api_client, seeded_engine, payload):
+    make_pending_loan(seeded_engine, "PM-APR-DUE", "SV001", "BS-VN000001-01")
+    staff = auth_header(api_client, STAFF_EMAIL)
+
+    response = api_client.post(
+        "/api/loans/PM-APR-DUE/approve", json=payload, headers=staff
+    )
+    assert response.status_code in (400, 422)
+    with Session(seeded_engine) as session:
+        loan = session.get(PhieuMuon, "PM-APR-DUE")
+        assert loan.TrangThai == "ChoDuyet"
+        assert loan.HanTra is None
+
+
+# ********************************************************************
+# Purpose: Verify a loan approved individually keeps the librarian's due date
+#          through handover instead of being overwritten by the default period.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant and inspect the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_due_date_set_at_approval_survives_handover(api_client, seeded_engine):
+    copy = "BS-VN000001-01"
+    make_pending_loan(seeded_engine, "PM-APR-KEEP", "SV001", copy)
+    staff = auth_header(api_client, STAFF_EMAIL)
+    due = date.today() + timedelta(days=45)
+
+    assert (
+        api_client.post(
+            "/api/loans/PM-APR-KEEP/approve",
+            json={"han_tra": due.isoformat()},
+            headers=staff,
+        ).status_code
+        == 200
+    )
+    assert (
+        api_client.post("/api/loans/PM-APR-KEEP/ready", headers=staff).status_code
+        == 200
+    )
+    assert (
+        api_client.post(
+            "/api/loans/PM-APR-KEEP/handover",
+            json={"ma_sv": "SV001", "ma_ban_sao": copy},
+            headers=staff,
+        ).status_code
+        == 200
+    )
+
+    with Session(seeded_engine) as session:
+        assert session.get(PhieuMuon, "PM-APR-KEEP").HanTra == due
+
+
+# ********************************************************************
 # Purpose: Verify an unknown loan id returns 404 on individual transitions.
 # Inputs: api_client: Seeded TestClient fixture.
 # Returns: None.
@@ -522,6 +594,10 @@ def test_bulk_action_requires_staff(api_client):
 # ********************************************************************
 def test_transition_on_missing_loan_returns_404(api_client):
     staff = auth_header(api_client, STAFF_EMAIL)
-    response = api_client.post("/api/loans/PM-KHONG-TON-TAI/approve", headers=staff)
+    response = api_client.post(
+        "/api/loans/PM-KHONG-TON-TAI/approve",
+        json={"han_tra": (date.today() + timedelta(days=14)).isoformat()},
+        headers=staff,
+    )
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "LOAN_NOT_FOUND"
