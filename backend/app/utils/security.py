@@ -143,3 +143,5 @@ def require_role(*allowed_roles: str) -> Callable[..., dict[str, Any]]:
 get_current_student = require_role("SinhVien")
 get_current_staff = require_role("ThuThu", "Admin")
 get_current_admin = require_role("Admin")
+# Collecting a fine is a counter duty: only the librarian role may do it.
+get_current_librarian = require_role("ThuThu")

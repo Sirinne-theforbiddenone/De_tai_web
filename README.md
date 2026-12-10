@@ -23,8 +23,12 @@ kiểm toán. Backend là ứng dụng FastAPI + SQLAlchemy dùng SQLite; fronte
 | `/student/books` | Tra cứu danh mục theo tên sách và tác giả, lọc các đầu sách còn bản có thể mượn, kết quả phân trang kèm số lượng bản khả dụng của từng đầu sách. |
 | `/student/books/:id` | Thông tin đầy đủ của đầu sách (nhà xuất bản, năm, ngôn ngữ, giá bìa, BNB id) cùng danh sách bản sao vật lý và vị trí kệ. |
 | Yêu cầu mượn | Gửi yêu cầu mượn một đầu sách; server giữ chỗ ngay một bản sao còn trống. |
-| `/student/loans` | Phiếu đang xử lý kèm thanh tiến trình 4 bước (Chờ duyệt → Đang chuẩn bị → Sẵn sàng nhận → Đã nhận) và tab lịch sử 90 ngày. |
+| `/student/loans` | Phiếu đang xử lý kèm thanh tiến trình 4 bước (Chờ duyệt → Đang chuẩn bị → Sẵn sàng nhận → Đã nhận) và tab lịch sử 90 ngày. Hiển thị tổng nợ phạt nếu còn khoản chưa thanh toán. |
 | Tự hủy yêu cầu | Hủy yêu cầu khi phiếu còn ở trạng thái `ChoDuyet`, `DangChuanBi` hoặc `SanSangNhan` — tức là bất cứ lúc nào trước khi sách được bàn giao. Bản sao đã giữ chỗ tự động trở về trạng thái có thể mượn. |
+| Đăng ký tài khoản | Tự tạo tài khoản sinh viên ngay ở trang đăng nhập (mã sinh viên, họ tên, email, mật khẩu). Tài khoản mới có thẻ **hết hạn**, buộc phải xin cấp thẻ. |
+| Cấp thẻ thư viện | Xem hạn thẻ hiện tại và gửi yêu cầu cấp thẻ mới khi thẻ đã hết hạn, kèm số điện thoại để in lên thẻ. Mỗi lúc chỉ một yêu cầu đang chờ. |
+| Nộp phạt trực tuyến | Nộp từng khoản phạt chưa thanh toán qua màn hình **chuyển khoản ngân hàng mô phỏng** (không phát sinh tiền thật). Hệ thống ghi nhận phương thức `ChuyenKhoan`, thời điểm nộp và đánh dấu đã thanh toán ngay. |
+| Lịch sử nộp phạt | Xem các khoản đã nộp trong **15 ngày gần nhất**, kèm số tiền, phương thức và người thu. |
 | Thông báo | Hộp thư kèm huy hiệu số chưa đọc trên thanh tiêu đề; mỗi thông báo có thể đánh dấu đã đọc. |
 
 Các điều kiện chặn khi gửi yêu cầu mượn (mỗi trường hợp trả về một mã `A` riêng):
@@ -46,6 +50,8 @@ Các điều kiện chặn khi gửi yêu cầu mượn (mỗi trường hợp t
 | Đánh dấu sẵn sàng | Chuyển `DangChuanBi` → `SanSangNhan` và thông báo cho sinh viên biết sách đã ở quầy. |
 | `/librarian/counter` | Bàn giao bằng quét mã: quét mã sinh viên và mã bản sao, từ chối nếu không khớp, sau đó ghi nhận `DaNhan`, ngày mượn và chuyển bản sao sang `DangMuon`. |
 | Nhận trả | Tra cứu bằng quét mã kèm xem trước tình trạng quá hạn theo thời gian thực, sau đó ghi nhận trả sách ở dạng nguyên vẹn / hư hỏng / mất và xác nhận thanh toán phạt tách riêng khỏi trạng thái trả sách. |
+| Thu phạt | Tra cứu khoản phạt chưa thanh toán (tất cả hoặc theo mã sinh viên), xem tổng nợ và thu tiền sau khi xác nhận. Hệ thống ghi lại số tiền, thủ thư thu và thời điểm thu; không thể thu hai lần và không thu được khi sách chưa trả. |
+| Lịch sử thu phạt | Xem các khoản đã thu trong **15 ngày gần nhất**, gồm cả tiền mặt tại quầy và chuyển khoản do sinh viên tự nộp, kèm người thu. |
 | `/librarian/overdue` | Danh sách sách quá hạn, lọc theo số ngày tối thiểu và bộ lọc cảnh báo quá `>30 ngày`. |
 | `/librarian/warehouse` | Thêm/sửa/xóa đầu sách và bản sao, nhập hàng loạt và báo cáo tồn kho. |
 
@@ -61,6 +67,7 @@ Quy tắc tính phạt:
 | Màn hình | Chức năng |
 | --- | --- |
 | `/admin/users` | Quản lý tài khoản sinh viên (xem danh sách/tạo mới/cập nhật hạn thẻ và trạng thái khóa) và tài khoản nhân viên. |
+| Yêu cầu cấp thẻ | Duyệt hoặc từ chối yêu cầu cấp thẻ của sinh viên. Duyệt sẽ cấp thẻ mới hạn **12 tháng** và gửi thông báo; từ chối để sinh viên gửi lại yêu cầu đã sửa. |
 | Nhật ký kiểm toán | Mọi thao tác thêm/sửa/xóa/nhập kho đều được ghi vào `QuanLyKho` và hiển thị tại đây có phân trang. |
 | Tác vụ bảo trì | Chạy thủ công các tác vụ định kỳ hằng ngày, phục vụ kiểm thử. |
 
@@ -74,6 +81,21 @@ hoặc gắn với khoản phạt chưa thanh toán thì không thể xóa trong
 - Nhập hàng loạt hỗ trợ **cả** `.xlsx` và `.csv`, tự nhận dạng định dạng nội bộ
   và định dạng dữ liệu BNB gốc; có sẵn file mẫu để tải về. Các dòng hợp lệ được
   chèn theo lô, dòng không hợp lệ được báo lỗi theo từng dòng.
+
+### Thay đổi cơ sở dữ liệu
+
+Các thay đổi dưới đây được áp dụng **tự động khi backend khởi động** (`init_db()`), không cần chạy lại seed và không mất dữ liệu cũ:
+
+| Đối tượng | Thay đổi | Mục đích |
+| --- | --- | --- |
+| Bảng mới `YeuCauCapThe` | `MaYeuCau`, `MaSV`, `TrangThai`, `NgayYeuCau`, `NgayDuyet`, `MaTT` | Lưu yêu cầu cấp thẻ và người duyệt |
+| `ChiTietPhieuMuon.NgayThanhToan` | `DATETIME NULL` | Thời điểm thu phạt, dùng cho lịch sử 15 ngày |
+| `ChiTietPhieuMuon.MaTTThu` | `VARCHAR(30) NULL, FK → ThuThu(MaTT)` | Thủ thư thu tiền; `NULL` khi sinh viên tự nộp |
+| `ChiTietPhieuMuon.PhuongThuc` | `VARCHAR(20) NULL` | `TienMat` (thu tại quầy) hoặc `ChuyenKhoan` (sinh viên tự nộp) |
+
+- Bảng `SinhVien` **không đổi**: số điện thoại dùng cột `SDT` có sẵn.
+- Cột mới được thêm bằng `ALTER TABLE` trong `app/database.py`; bảng mới do `create_all` tạo.
+- **Lưu ý bảo mật:** đăng ký tài khoản đang mở tự do và chỉ kiểm tra mã sinh viên / email chưa tồn tại. Đây là lựa chọn cho đồ án và demo, **không** phù hợp triển khai thật — cần thêm xác minh email hoặc mã xác nhận do nhà trường cấp.
 
 ### Tác vụ tự động hằng ngày
 
@@ -129,6 +151,8 @@ Tất cả tài khoản dùng mật khẩu `123456`.
 | `sv03@student.edu.vn` | Sinh viên (thẻ còn hạn, có phiếu quá hạn) |
 | `thuthu@library.edu.vn` | Thủ thư |
 | `admin@library.edu.vn` | Quản trị viên |
+
+Ngoài các tài khoản demo, sinh viên có thể tự đăng ký tài khoản ngay tại trang đăng nhập; tài khoản mới có thẻ hết hạn và cần gửi yêu cầu cấp thẻ để mượn được sách.
 
 ## Kiểm thử tải (Locust)
 

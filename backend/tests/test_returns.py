@@ -416,6 +416,218 @@ def test_payment_marks_fine_paid_without_touching_return_status(
 
 
 # ********************************************************************
+# Purpose: Plant a loan whose copy is already back and still carries an unpaid
+#          fine, the only state in which money may be collected.
+# Inputs: engine: Engine used to insert the fixture.
+#         ma_phieu: Loan id to assign.
+#         ma_sv: Owning student id.
+#         ma_ban_sao: Copy barcode that was borrowed.
+#         fine: Unpaid fine amount in VND.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def make_fined_loan(engine, ma_phieu, ma_sv, ma_ban_sao, fine=50000):
+    with Session(engine) as session:
+        session.add(
+            PhieuMuon(
+                MaPhieu=ma_phieu,
+                NgayYeuCau=datetime.now(),
+                NgayMuon=date.today() - timedelta(days=20),
+                HanTra=date.today() - timedelta(days=6),
+                MaSV=ma_sv,
+                MaTT="TT001",
+                TrangThai="DaTraHet",
+            )
+        )
+        session.flush()
+        session.add(
+            ChiTietPhieuMuon(
+                MaPhieu=ma_phieu,
+                MaBanSao=ma_ban_sao,
+                TrangThaiTra="DaTra",
+                NgayTra=date.today(),
+                TinhTrangKhiTra="NguyenVen",
+                TienPhat=fine,
+                TrangThaiPhat="ChuaThanhToan",
+                LyDoPhat="Quá hạn 6 ngày",
+            )
+        )
+        session.commit()
+
+
+# ********************************************************************
+# Purpose: Verify collecting a fine records the amount, the collecting librarian
+#          and the payment time while leaving the return status untouched.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant and inspect the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_pay_fine_records_staff_and_timestamp(api_client, seeded_engine):
+    make_fined_loan(seeded_engine, "PM-PAY-OK", "SV001", "BS-VN000001-01")
+    staff = auth_header(api_client, STAFF_EMAIL)
+
+    response = api_client.post(
+        "/api/loans/PM-PAY-OK/items/BS-VN000001-01/pay", headers=staff
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["TrangThaiPhat"] == "DaThanhToan"
+    assert body["TrangThaiTra"] == "DaTra"
+    assert body["TienPhat"] == 50000
+    assert body["MaTTThu"] == "TT001"
+    assert body["NgayThanhToan"] is not None
+
+    item = first_item(seeded_engine, "PM-PAY-OK")
+    assert item.TrangThaiPhat == "DaThanhToan"
+    assert item.MaTTThu == "TT001"
+    assert item.NgayThanhToan is not None
+
+
+# ********************************************************************
+# Purpose: Verify a second collection on the same item is refused so nobody can
+#          take the money twice.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_pay_fine_twice_returns_400(api_client, seeded_engine):
+    make_fined_loan(seeded_engine, "PM-PAY-TWICE", "SV001", "BS-VN000001-01")
+    staff = auth_header(api_client, STAFF_EMAIL)
+    url = "/api/loans/PM-PAY-TWICE/items/BS-VN000001-01/pay"
+
+    assert api_client.post(url, headers=staff).status_code == 200
+    second = api_client.post(url, headers=staff)
+    assert second.status_code == 400
+    assert second.json()["detail"]["code"] == "ALREADY_PAID"
+
+
+# ********************************************************************
+# Purpose: Verify money cannot be collected while the copy is still out, because
+#          the overdue fine keeps growing until the book comes back.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_pay_fine_before_return_returns_400(api_client, seeded_engine):
+    copy = "BS-VN000001-01"
+    make_overdue_loan(seeded_engine, "PM-PAY-EARLY", "SV001", [copy])
+    staff = auth_header(api_client, STAFF_EMAIL)
+
+    response = api_client.post(
+        f"/api/loans/PM-PAY-EARLY/items/{copy}/pay", headers=staff
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "FINE_BEFORE_RETURN"
+    assert first_item(seeded_engine, "PM-PAY-EARLY").TrangThaiPhat == "KhongPhat"
+
+
+# ********************************************************************
+# Purpose: Verify an item with no charge cannot be marked paid, which would hide
+#          the absence of a fine behind a false receipt.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_pay_fine_without_fine_returns_400(api_client, seeded_engine):
+    make_fined_loan(
+        seeded_engine, "PM-PAY-ZERO", "SV001", "BS-VN000001-01", fine=0
+    )
+    staff = auth_header(api_client, STAFF_EMAIL)
+
+    response = api_client.post(
+        "/api/loans/PM-PAY-ZERO/items/BS-VN000001-01/pay", headers=staff
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "NO_FINE"
+
+
+# ********************************************************************
+# Purpose: Verify only the librarian role may collect a fine: students and admins
+#          are refused, as are anonymous callers.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loan.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_pay_fine_requires_librarian(api_client, seeded_engine):
+    make_fined_loan(seeded_engine, "PM-PAY-ROLE", "SV001", "BS-VN000001-01")
+    url = "/api/loans/PM-PAY-ROLE/items/BS-VN000001-01/pay"
+
+    assert api_client.post(url).status_code == 401
+    student = auth_header(api_client, STUDENT_EMAIL)
+    assert api_client.post(url, headers=student).status_code == 403
+    admin = auth_header(api_client, "admin@library.edu.vn")
+    assert api_client.post(url, headers=admin).status_code == 403
+
+    assert first_item(seeded_engine, "PM-PAY-ROLE").TrangThaiPhat == "ChuaThanhToan"
+
+
+# ********************************************************************
+# Purpose: Verify the fines list shows only unpaid items, filters by student and
+#          reports the summed debt of the whole filter.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loans.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_fines_list_filters_by_student_and_sums_debt(api_client, seeded_engine):
+    make_fined_loan(seeded_engine, "PM-FINE-SV1", "SV001", "BS-VN000001-01", fine=30000)
+    make_fined_loan(seeded_engine, "PM-FINE-SV1B", "SV001", "BS-VN000001-02", fine=20000)
+    make_fined_loan(seeded_engine, "PM-FINE-SV3", "SV003", "BS-GBC397766-01", fine=7000)
+    staff = auth_header(api_client, STAFF_EMAIL)
+
+    response = api_client.get(
+        "/api/loans/fines", params={"ma_sv": "SV001"}, headers=staff
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert body["tong_tien"] == 50000
+    assert {row["MaPhieu"] for row in body["items"]} == {
+        "PM-FINE-SV1",
+        "PM-FINE-SV1B",
+    }
+    assert all(row["TenSV"] for row in body["items"])
+
+    # A paid fine must disappear from the list.
+    assert (
+        api_client.post(
+            "/api/loans/PM-FINE-SV1/items/BS-VN000001-01/pay", headers=staff
+        ).status_code
+        == 200
+    )
+    after = api_client.get("/api/loans/fines", params={"ma_sv": "SV001"}, headers=staff)
+    assert after.json()["total"] == 1
+    assert after.json()["tong_tien"] == 20000
+
+
+# ********************************************************************
+# Purpose: Verify the fines list is librarian-only and rejects the student role.
+# Inputs: api_client: Seeded TestClient fixture.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_fines_list_requires_librarian(api_client):
+    assert api_client.get("/api/loans/fines").status_code == 401
+    student = auth_header(api_client, STUDENT_EMAIL)
+    assert api_client.get("/api/loans/fines", headers=student).status_code == 403
+    admin = auth_header(api_client, "admin@library.edu.vn")
+    assert api_client.get("/api/loans/fines", headers=admin).status_code == 403
+
+
+# ********************************************************************
 # Purpose: Verify multi-item loans stay DaNhan until every item is DaTra or Mat.
 # Inputs: api_client: Seeded TestClient fixture.
 #         seeded_engine: Engine used to plant and inspect the loan.

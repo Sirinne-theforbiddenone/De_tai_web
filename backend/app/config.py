@@ -29,6 +29,9 @@ DAMAGED_FEE_RATE: float = 0.5
 LOST_FEE_RATE: float = 1.0
 HISTORY_RETENTION_DAYS: int = 90
 ESCALATION_OVERDUE_DAYS: int = 30
+# Card management
+CARD_VALID_DAYS: int = 365
+PAYMENT_HISTORY_DAYS: int = 15
 
 # Pagination and JWT
 DEFAULT_PAGE_SIZE: int = 20

@@ -76,3 +76,39 @@ def get_db() -> Generator[Session, None, None]:
 # ******************************************************************
 def init_db(eng=None) -> None:
     Base.metadata.create_all(bind=eng or engine)
+    _ensure_columns(eng or engine)
+
+
+# ******************************************************************
+# Purpose: Add columns that were introduced after a database file was already
+#          created. create_all never alters an existing table, so without this an
+#          older library.db would fail every query that touches the new columns.
+# Inputs: eng: Engine whose ChiTietPhieuMuon table is inspected.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+def _ensure_columns(eng) -> None:
+    # shortcut: hand-rolled additive migration instead of Alembic. It only adds
+    # columns; switch to a real migration tool when a change must rename, drop or
+    # backfill data.
+    with eng.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.exec_driver_sql(
+                "PRAGMA table_info(ChiTietPhieuMuon)"
+            ).fetchall()
+        }
+        if "NgayThanhToan" not in existing:
+            conn.exec_driver_sql(
+                "ALTER TABLE ChiTietPhieuMuon ADD COLUMN NgayThanhToan DATETIME"
+            )
+        if "MaTTThu" not in existing:
+            conn.exec_driver_sql(
+                "ALTER TABLE ChiTietPhieuMuon ADD COLUMN MaTTThu VARCHAR(30) "
+                "REFERENCES ThuThu(MaTT)"
+            )
+        if "PhuongThuc" not in existing:
+            conn.exec_driver_sql(
+                "ALTER TABLE ChiTietPhieuMuon ADD COLUMN PhuongThuc VARCHAR(20)"
+            )

@@ -4,6 +4,7 @@ import client from './client'
 export const endpoints = {
   health: () => client.get('/health', { baseURL: '' }),
   login: (email, password) => client.post('/auth/login', { email, password }),
+  register: (payload) => client.post('/students/register', payload),
   me: () => client.get('/auth/me'),
 
   // Ticket 03: catalog search and detail.
@@ -49,6 +50,19 @@ export const endpoints = {
 
   // Ticket 09: overdue tracking and escalation filter.
   overdueLoans: (params) => client.get('/loans/overdue', { params }),
+  // Fine collection: unpaid list plus the total debt of the filter.
+  finesList: (params) => client.get('/loans/fines', { params }),
+  fineHistory: () => client.get('/loans/fines/history'),
+
+  // Student self-service: card status, card requests and self-payment.
+  myCard: () => client.get('/students/me/card'),
+  requestCard: (sdt) => client.post('/students/me/card-request', { sdt }),
+  myFines: () => client.get('/students/me/fines'),
+  selfPayFine: (maPhieu, maBanSao) =>
+    client.post(
+      `/students/me/fines/${encodeURIComponent(maPhieu)}/${encodeURIComponent(maBanSao)}/pay`,
+    ),
+  myPayments: () => client.get('/students/me/payments'),
 
   // Ticket 10: warehouse CRUD, inventory report and warehouse table.
   warehouseReport: () => client.get('/books/inventory/report'),
@@ -86,6 +100,12 @@ export const endpoints = {
     client.put(`/admin/staff/${encodeURIComponent(maTt)}`, payload),
   adminLogs: (params) => client.get('/admin/logs', { params }),
   runAdminJobs: () => client.post('/admin/jobs/run'),
+  adminCardRequests: (params) =>
+    client.get('/admin/card-requests', { params }),
+  approveCardRequest: (maYeuCau) =>
+    client.post(`/admin/card-requests/${maYeuCau}/approve`),
+  rejectCardRequest: (maYeuCau) =>
+    client.post(`/admin/card-requests/${maYeuCau}/reject`),
 }
 
 export default endpoints

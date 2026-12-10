@@ -14,6 +14,7 @@ from ..models.entities import (
     PhieuMuon,
     SinhVien,
     ThongBao,
+    ThuThu,
 )
 
 OUT_OF_STOCK = "A1_OUT_OF_STOCK"
@@ -510,7 +511,31 @@ def get_my_loans(db: Session, ma_sv: str) -> dict[str, Any]:
         "history": [
             _my_loan_dict(loan, items_by_loan, title_by_copy) for loan in history
         ],
+        "tong_no": _total_unpaid(db, ma_sv),
     }
+
+
+# ******************************************************************
+# Purpose: Sum every unpaid fine of one student, including loans older than the
+#          history window, so the UI can explain a blocked borrow request.
+# Inputs: db: Database session used for the query.
+#         ma_sv: Student id derived from the authenticated JWT.
+# Returns: Total unpaid fine in VND (0 when the student owes nothing).
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+def _total_unpaid(db: Session, ma_sv: str) -> int:
+    return (
+        db.scalar(
+            select(func.coalesce(func.sum(ChiTietPhieuMuon.TienPhat), 0))
+            .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+            .where(
+                PhieuMuon.MaSV == ma_sv,
+                ChiTietPhieuMuon.TrangThaiPhat == UNPAID_FINE_STATUS,
+            )
+        )
+        or 0
+    )
 
 
 # ******************************************************************
@@ -763,6 +788,9 @@ def handover_loan(
 
 RETURN_ITEM_NOT_FOUND = "RETURN_ITEM_NOT_FOUND"
 INVALID_CONDITION = "INVALID_CONDITION"
+FINE_BEFORE_RETURN = "FINE_BEFORE_RETURN"
+ALREADY_PAID = "ALREADY_PAID"
+NO_FINE = "NO_FINE"
 
 RETURNED_STATUS = "DaTra"
 LOST_STATUS = "Mat"
@@ -945,27 +973,262 @@ def process_return(
 
 
 # ********************************************************************
-# Purpose: Confirm payment of a line item's fine without changing whether the
-#          physical copy has been returned.
+# Purpose: Collect a line item's unpaid fine, recording which librarian took the
+#          money and when. The return status is left untouched, but the book must
+#          already be back so the amount cannot grow after payment.
 # Inputs: db: Database session supplied by get_db.
 #         ma_phieu: Loan id carrying the fine.
 #         ma_ban_sao: Copy barcode of the fined item.
-# Returns: Dictionary with the fine status and unchanged return status.
-#          Raises LoanError(RETURN_ITEM_NOT_FOUND) when the item is absent.
+#         ma_tt: Staff id derived from the authenticated librarian.
+# Returns: Dictionary with the paid status, amount and payment audit fields.
+#          Raises LoanError for a missing item, a fine not yet payable, a fine
+#          already paid or an item with nothing to collect.
 # Author: Sirinne
 # last modified:
 # ********************************************************************
-def pay_fine(db: Session, ma_phieu: str, ma_ban_sao: str) -> dict[str, Any]:
+def pay_fine(
+    db: Session, ma_phieu: str, ma_ban_sao: str, ma_tt: str
+) -> dict[str, Any]:
+    return _collect_fine(db, ma_phieu, ma_ban_sao, ma_tt, "TienMat")
+
+
+# ********************************************************************
+# Purpose: Let a student settle one of their own fines through the simulated
+#          bank-transfer flow. Ownership is checked against the loan so a student
+#          can never pay (or read) another student's debt.
+# Inputs: db: Database session supplied by get_db.
+#         ma_phieu: Loan id carrying the fine.
+#         ma_ban_sao: Copy barcode of the fined item.
+#         ma_sv: Student id derived exclusively from the authenticated JWT.
+# Returns: Dictionary with the paid status, amount and payment audit fields.
+#          Raises LoanError(FORBIDDEN) for a foreign loan and the same payment
+#          guards as the counter flow.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def self_pay_fine(
+    db: Session, ma_phieu: str, ma_ban_sao: str, ma_sv: str
+) -> dict[str, Any]:
+    # shortcut: the transfer is simulated, so a click settles the fine without a
+    # real gateway callback; add webhook + reconciliation before real money.
+    loan = db.get(PhieuMuon, ma_phieu)
+    if loan is None or loan.MaSV != ma_sv:
+        raise LoanError(CANCEL_FORBIDDEN)
+    return _collect_fine(db, ma_phieu, ma_ban_sao, None, "ChuyenKhoan")
+
+
+# ********************************************************************
+# Purpose: Shared collection logic for the counter and the student self-service
+#          payment: validate the fine, then flip it with a conditional UPDATE so
+#          two concurrent attempts cannot both succeed.
+# Inputs: db: Database session supplied by get_db.
+#         ma_phieu: Loan id carrying the fine.
+#         ma_ban_sao: Copy barcode of the fined item.
+#         ma_tt: Collecting staff id, or None for a self-service transfer.
+#         phuong_thuc: TienMat or ChuyenKhoan, stored for the payment history.
+# Returns: Dictionary with the paid status, amount and payment audit fields.
+#          Raises LoanError for a missing item, a fine not yet payable, a fine
+#          already paid or an item with nothing to collect.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def _collect_fine(
+    db: Session,
+    ma_phieu: str,
+    ma_ban_sao: str,
+    ma_tt: str | None,
+    phuong_thuc: str,
+) -> dict[str, Any]:
     item = db.get(ChiTietPhieuMuon, (ma_phieu, ma_ban_sao))
     if item is None:
         raise LoanError(RETURN_ITEM_NOT_FOUND)
-    item.TrangThaiPhat = PAID_STATUS
+    # Collect after the book is back: otherwise the daily job keeps growing the
+    # fine and the student would be asked to pay a second time.
+    if item.TrangThaiTra == UNRETURNED_STATUS:
+        raise LoanError(FINE_BEFORE_RETURN)
+    if item.TrangThaiPhat == PAID_STATUS:
+        raise LoanError(ALREADY_PAID)
+    if item.TienPhat <= 0:
+        raise LoanError(NO_FINE)
+
+    paid_at = datetime.now()
+    result = db.execute(
+        update(ChiTietPhieuMuon)
+        .where(
+            ChiTietPhieuMuon.MaPhieu == ma_phieu,
+            ChiTietPhieuMuon.MaBanSao == ma_ban_sao,
+            ChiTietPhieuMuon.TrangThaiPhat == UNPAID_FINE_STATUS,
+        )
+        .values(
+            TrangThaiPhat=PAID_STATUS,
+            NgayThanhToan=paid_at,
+            MaTTThu=ma_tt,
+            PhuongThuc=phuong_thuc,
+        )
+    )
+    if result.rowcount == 0:
+        db.rollback()
+        raise LoanError(ALREADY_PAID)
     db.commit()
+    db.refresh(item)
     return {
         "MaPhieu": item.MaPhieu,
         "MaBanSao": item.MaBanSao,
         "TrangThaiTra": item.TrangThaiTra,
         "TrangThaiPhat": item.TrangThaiPhat,
+        "TienPhat": item.TienPhat,
+        "NgayThanhToan": item.NgayThanhToan,
+        "MaTTThu": item.MaTTThu,
+        "PhuongThuc": item.PhuongThuc,
+    }
+
+
+# ********************************************************************
+# Purpose: Build the student's own unpaid fine list for the self-payment screen.
+# Inputs: db: Database session supplied by get_db.
+#         ma_sv: Student id derived from the authenticated JWT.
+# Returns: List of unpaid fine dictionaries with title and due date.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def list_my_fines(db: Session, ma_sv: str) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(ChiTietPhieuMuon, PhieuMuon, DauSach.TenSach)
+        .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+        .join(BanSaoSach, BanSaoSach.MaBanSao == ChiTietPhieuMuon.MaBanSao)
+        .join(DauSach, DauSach.MaDauSach == BanSaoSach.MaDauSach)
+        .where(
+            PhieuMuon.MaSV == ma_sv,
+            ChiTietPhieuMuon.TrangThaiPhat == UNPAID_FINE_STATUS,
+        )
+        .order_by(PhieuMuon.NgayYeuCau)
+    ).all()
+    return [
+        {
+            "MaPhieu": item.MaPhieu,
+            "MaBanSao": item.MaBanSao,
+            "MaSV": loan.MaSV,
+            "TenSV": "",
+            "TenSach": ten_sach,
+            "TienPhat": item.TienPhat,
+            "LyDoPhat": item.LyDoPhat,
+            "HanTra": loan.HanTra,
+        }
+        for item, loan, ten_sach in rows
+    ]
+
+
+# ********************************************************************
+# Purpose: Payment history for one student, limited to the recent window so the
+#          list matches "15 ngày gần nhất" in the UI.
+# Inputs: db: Database session supplied by get_db.
+#         ma_sv: Student id derived from the authenticated JWT, or None for the
+#                librarian-wide history.
+# Returns: List of settled fine dictionaries, newest first.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def list_payment_history(db: Session, ma_sv: str | None) -> list[dict[str, Any]]:
+    cutoff = datetime.now() - timedelta(days=config.PAYMENT_HISTORY_DAYS)
+    filters = [
+        ChiTietPhieuMuon.TrangThaiPhat == PAID_STATUS,
+        ChiTietPhieuMuon.NgayThanhToan >= cutoff,
+    ]
+    if ma_sv:
+        filters.append(PhieuMuon.MaSV == ma_sv)
+
+    rows = db.execute(
+        select(ChiTietPhieuMuon, PhieuMuon, SinhVien.TenSV, DauSach.TenSach, ThuThu.TenTT)
+        .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+        .join(SinhVien, SinhVien.MaSV == PhieuMuon.MaSV)
+        .join(BanSaoSach, BanSaoSach.MaBanSao == ChiTietPhieuMuon.MaBanSao)
+        .join(DauSach, DauSach.MaDauSach == BanSaoSach.MaDauSach)
+        .outerjoin(ThuThu, ThuThu.MaTT == ChiTietPhieuMuon.MaTTThu)
+        .where(*filters)
+        .order_by(ChiTietPhieuMuon.NgayThanhToan.desc())
+    ).all()
+    return [
+        {
+            "MaPhieu": item.MaPhieu,
+            "MaBanSao": item.MaBanSao,
+            "MaSV": loan.MaSV,
+            "TenSV": ten_sv,
+            "TenSach": ten_sach,
+            "TienPhat": item.TienPhat,
+            "NgayThanhToan": item.NgayThanhToan,
+            "PhuongThuc": item.PhuongThuc,
+            "MaTTThu": item.MaTTThu,
+            "TenTT": ten_tt,
+        }
+        for item, loan, ten_sv, ten_sach, ten_tt in rows
+    ]
+
+
+# ********************************************************************
+# Purpose: List unpaid fines for the counter, optionally scoped to one student,
+#          together with the total debt of the whole filter so the librarian can
+#          see the full amount before collecting.
+# Inputs: db: Database session supplied by get_db.
+#         ma_sv: Optional student id filter.
+#         page: One-based page number.
+#         page_size: Rows per page.
+# Returns: Paginated fine rows plus the summed debt of all matching rows.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def list_fines(
+    db: Session,
+    ma_sv: str | None,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    filters = [ChiTietPhieuMuon.TrangThaiPhat == UNPAID_FINE_STATUS]
+    if ma_sv:
+        filters.append(PhieuMuon.MaSV == ma_sv)
+
+    base = (
+        select(ChiTietPhieuMuon, PhieuMuon, SinhVien.TenSV, DauSach.TenSach)
+        .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+        .join(SinhVien, SinhVien.MaSV == PhieuMuon.MaSV)
+        .join(BanSaoSach, BanSaoSach.MaBanSao == ChiTietPhieuMuon.MaBanSao)
+        .join(DauSach, DauSach.MaDauSach == BanSaoSach.MaDauSach)
+        .where(*filters)
+    )
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    tong_tien = (
+        db.scalar(
+            select(func.coalesce(func.sum(ChiTietPhieuMuon.TienPhat), 0))
+            .join(PhieuMuon, PhieuMuon.MaPhieu == ChiTietPhieuMuon.MaPhieu)
+            .where(*filters)
+        )
+        or 0
+    )
+    rows = db.execute(
+        base.order_by(PhieuMuon.NgayYeuCau, ChiTietPhieuMuon.MaPhieu)
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).all()
+
+    items = [
+        {
+            "MaPhieu": item.MaPhieu,
+            "MaBanSao": item.MaBanSao,
+            "MaSV": loan.MaSV,
+            "TenSV": ten_sv,
+            "TenSach": ten_sach,
+            "TienPhat": item.TienPhat,
+            "LyDoPhat": item.LyDoPhat,
+            "HanTra": loan.HanTra,
+        }
+        for item, loan, ten_sv, ten_sach in rows
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+        "tong_tien": tong_tien,
     }
 
 

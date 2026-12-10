@@ -1,15 +1,29 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import endpoints from '../api/endpoints'
 import { homePathForRole, useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
   const { login } = useAuth()
   const navigate = useNavigate()
+  const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [maSv, setMaSv] = useState('')
+  const [tenSv, setTenSv] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
+  const isRegister = mode === 'register'
+
+  // ******************************************************************
+  // Purpose: Authenticate an existing account and route the user to the home
+  //          screen of their role.
+  // Inputs: event: Submit event of the login form.
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
@@ -33,9 +47,50 @@ export default function LoginPage() {
     }
   }
 
+  // ******************************************************************
+  // Purpose: Create a new student account from the public form, then sign in
+  //          with the same credentials so the student lands on their page and
+  //          can request a library card.
+  // Inputs: event: Submit event of the registration form.
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  async function handleRegister(event) {
+    event.preventDefault()
+    setError('')
+    if (!maSv.trim() || !tenSv.trim() || !email.trim() || password.length < 6) {
+      setError('Vui lòng nhập đủ thông tin và mật khẩu tối thiểu 6 ký tự.')
+      return
+    }
+    setSubmitting(true)
+    try {
+      await endpoints.register({
+        ma_sv: maSv.trim(),
+        ten_sv: tenSv.trim(),
+        email: email.trim(),
+        password,
+      })
+      const profile = await login(email.trim(), password)
+      navigate(homePathForRole(profile.role), { replace: true })
+    } catch (requestError) {
+      const message = requestError.response?.data?.detail?.message
+      setError(
+        typeof message === 'string' && message
+          ? message
+          : 'Không tạo được tài khoản. Vui lòng thử lại.',
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface px-4">
-      <form onSubmit={handleSubmit} className="card w-full max-w-md p-8">
+      <form
+        onSubmit={isRegister ? handleRegister : handleSubmit}
+        className="card enter-top w-full max-w-md p-8"
+      >
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary text-white shadow-sm">
             <svg
@@ -54,9 +109,13 @@ export default function LoginPage() {
             </svg>
           </div>
           <div>
-            <h1 className="page-title">Đăng nhập thư viện</h1>
+            <h1 className="page-title">
+              {isRegister ? 'Đăng ký tài khoản' : 'Đăng nhập thư viện'}
+            </h1>
             <p className="page-subtitle">
-              Sử dụng email và mật khẩu tài khoản thư viện của bạn.
+              {isRegister
+                ? 'Tạo tài khoản sinh viên, sau đó gửi yêu cầu cấp thẻ thư viện.'
+                : 'Sử dụng email và mật khẩu tài khoản thư viện của bạn.'}
             </p>
           </div>
         </div>
@@ -67,7 +126,32 @@ export default function LoginPage() {
           </p>
         )}
 
-        <label className="field-label mt-6" htmlFor="email">
+        {isRegister && (
+          <>
+            <label className="field-label mt-6" htmlFor="ma_sv">
+              Mã sinh viên
+            </label>
+            <input
+              id="ma_sv"
+              value={maSv}
+              onChange={(event) => setMaSv(event.target.value)}
+              className="input-field"
+              placeholder="VD: SV001"
+            />
+            <label className="field-label mt-4" htmlFor="ten_sv">
+              Họ và tên
+            </label>
+            <input
+              id="ten_sv"
+              value={tenSv}
+              onChange={(event) => setTenSv(event.target.value)}
+              className="input-field"
+              placeholder="Nguyễn Văn A"
+            />
+          </>
+        )}
+
+        <label className="field-label mt-4" htmlFor="email">
           Email
         </label>
         <input
@@ -86,29 +170,34 @@ export default function LoginPage() {
         <input
           id="password"
           type="password"
-          autoComplete="current-password"
+          autoComplete={isRegister ? 'new-password' : 'current-password'}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="input-field"
-          placeholder="Nhập mật khẩu"
+          placeholder={isRegister ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu'}
         />
 
         <button type="submit" disabled={submitting} className="btn-primary mt-6 w-full">
-          <svg
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M14 5l7 7-7 7M21 12H3"
-            />
-          </svg>
-          {submitting ? 'Đang đăng nhập...' : 'Đăng nhập'}
+          {submitting
+            ? isRegister
+              ? 'Đang tạo tài khoản...'
+              : 'Đang đăng nhập...'
+            : isRegister
+              ? 'Tạo tài khoản'
+              : 'Đăng nhập'}
+        </button>
+
+        <button
+          type="button"
+          className="mt-4 w-full text-center text-sm font-medium text-primary hover:underline"
+          onClick={() => {
+            setMode(isRegister ? 'login' : 'register')
+            setError('')
+          }}
+        >
+          {isRegister
+            ? 'Đã có tài khoản? Đăng nhập'
+            : 'Chưa có tài khoản? Đăng ký'}
         </button>
       </form>
     </div>

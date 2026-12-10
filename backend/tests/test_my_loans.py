@@ -526,3 +526,73 @@ def test_notifications_require_authenticated_student(api_client):
     headers = auth_header(api_client, "thuthu@library.edu.vn")
     assert api_client.get("/api/notifications/my", headers=headers).status_code == 403
     assert api_client.put("/api/notifications/1/read", headers=headers).status_code == 403
+
+
+# ********************************************************************
+# Purpose: Verify /loans/my reports the student's total unpaid fine, so the UI
+#          can explain why borrowing is blocked. The total must include a loan
+#          that sits outside the 90-day history window.
+# Inputs: api_client: Seeded TestClient fixture.
+#         seeded_engine: Engine used to plant the loans.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_my_loans_reports_total_unpaid_including_old_loans(api_client, seeded_engine):
+    old = datetime.combine(
+        date.today() - timedelta(days=HISTORY_RETENTION_DAYS + 30), datetime.min.time()
+    )
+    with Session(seeded_engine) as session:
+        session.add(
+            PhieuMuon(
+                MaPhieu="PM-DEBT-OLD",
+                NgayYeuCau=old,
+                MaSV="SV001",
+                MaTT="TT001",
+                TrangThai="DaTraHet",
+            )
+        )
+        session.flush()
+        session.add(
+            ChiTietPhieuMuon(
+                MaPhieu="PM-DEBT-OLD",
+                MaBanSao="BS-VN000001-01",
+                TrangThaiTra="DaTra",
+                NgayTra=date.today() - timedelta(days=HISTORY_RETENTION_DAYS + 20),
+                TinhTrangKhiTra="NguyenVen",
+                TienPhat=40000,
+                TrangThaiPhat="ChuaThanhToan",
+            )
+        )
+        # A paid fine must not be counted.
+        session.add(
+            PhieuMuon(
+                MaPhieu="PM-DEBT-PAID",
+                NgayYeuCau=datetime.now(),
+                MaSV="SV001",
+                MaTT="TT001",
+                TrangThai="DaTraHet",
+            )
+        )
+        session.flush()
+        session.add(
+            ChiTietPhieuMuon(
+                MaPhieu="PM-DEBT-PAID",
+                MaBanSao="BS-VN000001-02",
+                TrangThaiTra="DaTra",
+                NgayTra=date.today(),
+                TinhTrangKhiTra="NguyenVen",
+                TienPhat=99000,
+                TrangThaiPhat="DaThanhToan",
+            )
+        )
+        session.commit()
+
+    response = api_client.get(
+        "/api/loans/my", headers=auth_header(api_client, "sv01@student.edu.vn")
+    )
+    assert response.status_code == 200
+    assert response.json()["tong_no"] == 40000
+    # The old loan stays outside the visible history window but still owes money.
+    visible = {loan["MaPhieu"] for loan in response.json()["history"]}
+    assert "PM-DEBT-OLD" not in visible

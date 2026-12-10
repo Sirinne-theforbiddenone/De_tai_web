@@ -223,6 +223,56 @@ def test_overdue_fine_grows_with_days_late(seeded_engine):
 
 
 # ********************************************************************
+# Purpose: Verify the daily fine job never reopens a fine that was already
+#          collected, even when the copy is still out. Reopening it would make the
+#          student pay the same debt twice.
+# Inputs: seeded_engine: Seeded temporary engine.
+# Returns: None.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+def test_overdue_job_does_not_reopen_a_paid_fine(seeded_engine):
+    with Session(seeded_engine) as session:
+        copy = session.scalar(
+            select(BanSaoSach).where(BanSaoSach.TinhTrang == "CoTheMuon")
+        )
+        session.add(
+            PhieuMuon(
+                MaPhieu="PM-PAID-STILL-OUT",
+                NgayYeuCau=datetime.now(),
+                NgayMuon=date.today() - timedelta(days=20),
+                HanTra=date.today() - timedelta(days=6),
+                MaSV="SV001",
+                MaTT="TT001",
+                TrangThai="DaNhan",
+            )
+        )
+        session.flush()
+        session.add(
+            ChiTietPhieuMuon(
+                MaPhieu="PM-PAID-STILL-OUT",
+                MaBanSao=copy.MaBanSao,
+                TrangThaiTra="ChuaTra",
+                TienPhat=30000,
+                TrangThaiPhat="DaThanhToan",
+            )
+        )
+        session.commit()
+
+    with Session(seeded_engine) as session:
+        scheduler.create_overdue_fines(session)
+
+    with Session(seeded_engine) as session:
+        item = session.scalar(
+            select(ChiTietPhieuMuon).where(
+                ChiTietPhieuMuon.MaPhieu == "PM-PAID-STILL-OUT"
+            )
+        )
+        assert item.TrangThaiPhat == "DaThanhToan"
+        assert item.TienPhat == 30000
+
+
+# ********************************************************************
 # Purpose: Verify only loans more than ESCALATION_OVERDUE_DAYS late carry the
 #          escalation warning in their notification body.
 # Inputs: seeded_engine: Seeded temporary engine.

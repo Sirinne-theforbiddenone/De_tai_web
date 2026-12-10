@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import endpoints from '../../api/endpoints'
+import ConfirmModal from '../../components/ConfirmModal'
 
 const INPUT_CLASS = 'input-field'
 const SCAN_INPUT_CLASS = 'input-field border-primary/40 py-3 font-mono text-lg tracking-wider'
@@ -34,6 +35,14 @@ export default function CounterPage() {
   const [returnError, setReturnError] = useState('')
   const [returnNotice, setReturnNotice] = useState('')
   const [returnBusy, setReturnBusy] = useState(false)
+  // Ticket 08b: fine collection at the counter.
+  const [fineMaSv, setFineMaSv] = useState('')
+  const [fines, setFines] = useState({ items: [], total: 0, tong_tien: 0 })
+  const [fineError, setFineError] = useState('')
+  const [fineNotice, setFineNotice] = useState('')
+  const [fineBusy, setFineBusy] = useState(false)
+  const [payTarget, setPayTarget] = useState(null)
+  const [fineHistory, setFineHistory] = useState([])
 
   const loadLoans = useCallback(async () => {
     try {
@@ -57,6 +66,80 @@ export default function CounterPage() {
   useEffect(() => {
     loadLoans()
   }, [loadLoans])
+
+  // ******************************************************************
+  // Purpose: Load the unpaid fine list, optionally scoped to one student, so
+  //          the librarian can collect an older debt without scanning a return.
+  // Inputs: maSv: Student id typed into the search box; empty means every fine.
+  // Returns: None; the result replaces the fine list state.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  const loadFines = useCallback(async (maSv) => {
+    try {
+      // shortcut: only the first 50 unpaid rows are fetched and there is no page
+      // control; add pagination when a single filter can exceed that many fines.
+      const response = await endpoints.finesList({
+        ma_sv: maSv || undefined,
+        page: 1,
+        page_size: 50,
+      })
+      setFines(response.data)
+    } catch (requestError) {
+      setFineError(messageOf(requestError, 'Không tải được danh sách phạt.'))
+    }
+  }, [])
+
+  // ******************************************************************
+  // Purpose: Load the settled fines of the recent window so the counter can see
+  //          both cash collections and student self-transfers.
+  // Inputs: None.
+  // Returns: None; the result replaces the history state.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  const loadFineHistory = useCallback(async () => {
+    try {
+      const response = await endpoints.fineHistory()
+      setFineHistory(response.data)
+    } catch {
+      // The history is informational; a failure must not block collecting money.
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'fines') {
+      loadFines('')
+      loadFineHistory()
+    }
+  }, [tab, loadFines, loadFineHistory])
+
+  function searchFines(event) {
+    event.preventDefault()
+    setFineError('')
+    setFineNotice('')
+    loadFines(fineMaSv.trim())
+  }
+
+  async function collectFine() {
+    if (!payTarget) return
+    setFineBusy(true)
+    setFineError('')
+    try {
+      const response = await endpoints.payFine(payTarget.MaPhieu, payTarget.MaBanSao)
+      setFineNotice(
+        `Đã thu ${response.data.TienPhat.toLocaleString('vi-VN')}đ tiền phạt của ${payTarget.TenSV} (phiếu ${payTarget.MaPhieu}).`,
+      )
+      setPayTarget(null)
+      await loadFines(fineMaSv.trim())
+      await loadFineHistory()
+    } catch (requestError) {
+      setFineError(messageOf(requestError, 'Không thu được tiền phạt.'))
+      setPayTarget(null)
+    } finally {
+      setFineBusy(false)
+    }
+  }
 
   const selectedLoan = loans.find((loan) => loan.MaPhieu === maPhieu)
 
@@ -189,6 +272,13 @@ export default function CounterPage() {
         >
           Nhận trả sách
         </button>
+        <button
+          type="button"
+          className={`${TAB_CLASS} ${tab === 'fines' ? 'bg-primary-light text-primary' : ''}`}
+          onClick={() => setTab('fines')}
+        >
+          Thu phạt
+        </button>
       </div>
 
       {tab === 'handover' ? (
@@ -301,7 +391,7 @@ export default function CounterPage() {
             </div>
           </form>
         </div>
-      ) : (
+      ) : tab === 'return' ? (
         <section className="space-y-5">
           <form className="card-pad enter-top space-y-4" onSubmit={scanForReturn}>
             <h2 className="text-lg font-semibold text-slate-900">
@@ -468,7 +558,188 @@ export default function CounterPage() {
             </div>
           )}
         </section>
+      ) : (
+        <section className="space-y-5">
+          <form className="card-pad enter-top space-y-4" onSubmit={searchFines}>
+            <h2 className="text-lg font-semibold text-slate-900">Thu tiền phạt</h2>
+            <p className="text-sm text-slate-600">
+              Tra cứu khoản phạt chưa thanh toán. Chỉ thu được khi sách đã được trả.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="block text-sm">
+                <span className="field-label">Mã sinh viên</span>
+                <input
+                  className={INPUT_CLASS}
+                  placeholder="VD: SV001"
+                  value={fineMaSv}
+                  onChange={(event) => setFineMaSv(event.target.value)}
+                />
+              </label>
+              <button type="submit" className={BUTTON_CLASS} disabled={fineBusy}>
+                Tra cứu
+              </button>
+              <button
+                type="button"
+                className={LIGHT_BUTTON_CLASS}
+                disabled={fineBusy}
+                onClick={() => {
+                  setFineMaSv('')
+                  setFineError('')
+                  setFineNotice('')
+                  loadFines('')
+                }}
+              >
+                Xem tất cả
+              </button>
+            </div>
+          </form>
+
+          {fineError && (
+            <p role="alert" className="alert-error">
+              {fineError}
+            </p>
+          )}
+          {fineNotice && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+              {fineNotice}
+            </p>
+          )}
+
+          <div className="card enter-bottom overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 text-sm">
+              <span className="text-slate-600">
+                {fines.total} khoản chưa thanh toán
+              </span>
+              <span className="font-semibold text-slate-900">
+                Tổng nợ: {Number(fines.tong_tien || 0).toLocaleString('vi-VN')}đ
+              </span>
+            </div>
+            <table className="w-full text-left text-sm">
+              <thead className="table-head">
+                <tr>
+                  <th className="table-cell">Sinh viên</th>
+                  <th className="table-cell">Sách</th>
+                  <th className="table-cell">Mã phiếu</th>
+                  <th className="table-cell">Hạn trả</th>
+                  <th className="table-cell">Tiền phạt</th>
+                  <th className="table-cell">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fines.items.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="table-cell text-center text-slate-500">
+                      Không có khoản phạt nào cần thu
+                    </td>
+                  </tr>
+                ) : (
+                  fines.items.map((fine) => (
+                    <tr
+                      key={`${fine.MaPhieu}-${fine.MaBanSao}`}
+                      className="border-t border-slate-100"
+                    >
+                      <td className="table-cell">
+                        {fine.TenSV}
+                        <span className="block text-xs text-slate-500">
+                          {fine.MaSV}
+                        </span>
+                      </td>
+                      <td className="table-cell">{fine.TenSach ?? '—'}</td>
+                      <td className="table-cell font-medium text-slate-800">
+                        {fine.MaPhieu}
+                      </td>
+                      <td className="table-cell">{fine.HanTra ?? '—'}</td>
+                      <td className="table-cell font-semibold text-red-600">
+                        {fine.TienPhat.toLocaleString('vi-VN')}đ
+                      </td>
+                      <td className="table-cell">
+                        <button
+                          type="button"
+                          className={BUTTON_CLASS}
+                          disabled={fineBusy}
+                          onClick={() => {
+                            setFineNotice('')
+                            setFineError('')
+                            setPayTarget(fine)
+                          }}
+                        >
+                          Thu tiền
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card enter-bottom overflow-x-auto">
+            <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900">
+              Lịch sử thu phạt (15 ngày gần nhất)
+            </div>
+            <table className="w-full text-left text-sm">
+              <thead className="table-head">
+                <tr>
+                  <th className="table-cell">Ngày thu</th>
+                  <th className="table-cell">Sinh viên</th>
+                  <th className="table-cell">Sách</th>
+                  <th className="table-cell">Số tiền</th>
+                  <th className="table-cell">Phương thức</th>
+                  <th className="table-cell">Người thu</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fineHistory.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="table-cell text-center text-slate-500">
+                      Chưa có khoản thu nào trong 15 ngày gần nhất
+                    </td>
+                  </tr>
+                ) : (
+                  fineHistory.map((row) => (
+                    <tr
+                      key={`${row.MaPhieu}-${row.MaBanSao}`}
+                      className="border-t border-slate-100"
+                    >
+                      <td className="table-cell">{String(row.NgayThanhToan).slice(0, 10)}</td>
+                      <td className="table-cell">
+                        {row.TenSV}
+                        <span className="block text-xs text-slate-500">
+                          {row.MaSV}
+                        </span>
+                      </td>
+                      <td className="table-cell">{row.TenSach ?? '—'}</td>
+                      <td className="table-cell font-semibold text-slate-900">
+                        {row.TienPhat.toLocaleString('vi-VN')}đ
+                      </td>
+                      <td className="table-cell">
+                        {row.PhuongThuc === 'ChuyenKhoan'
+                          ? 'Chuyển khoản'
+                          : 'Tiền mặt'}
+                      </td>
+                      <td className="table-cell">
+                        {row.TenTT ?? 'Sinh viên tự nộp'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
+
+      <ConfirmModal
+        open={Boolean(payTarget)}
+        title="Thu tiền phạt"
+        message={`Thu ${Number(payTarget?.TienPhat || 0).toLocaleString('vi-VN')}đ tiền phạt của ${payTarget?.TenSV ?? ''} (${payTarget?.MaSV ?? ''}) cho phiếu ${payTarget?.MaPhieu ?? ''}?`}
+        confirmLabel="Xác nhận thu"
+        cancelLabel="Hủy"
+        busy={fineBusy}
+        error={fineError}
+        onConfirm={collectFine}
+        onCancel={() => setPayTarget(null)}
+      />
     </section>
   )
 }

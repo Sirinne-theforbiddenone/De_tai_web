@@ -19,6 +19,7 @@ from ..schemas.dto import (
     BulkActionRequestDTO,
     BulkActionResultDTO,
     CancelLoanResponseDTO,
+    FineListResponseDTO,
     HandoverRequestDTO,
     HandoverResponseDTO,
     LoanActionDTO,
@@ -27,6 +28,7 @@ from ..schemas.dto import (
     OverdueLoanDTO,
     PaginatedResponse,
     PayResponseDTO,
+    PaymentHistoryItemDTO,
     RejectRequestDTO,
     ReturnLookupDTO,
     ReturnRequestDTO,
@@ -35,6 +37,7 @@ from ..schemas.dto import (
 from ..services import loan_service
 from ..utils.security import (
     decode_access_token,
+    get_current_librarian,
     get_current_staff,
     get_current_student,
     oauth2_scheme,
@@ -192,6 +195,48 @@ def list_overdue_loans(
     return loan_service.list_overdue_loans(db, min_days, escalated_only)
 
 
+# ********************************************************************
+# Purpose: List unpaid fines for the counter, optionally filtered to one student,
+#          with the total debt of the whole filter so the librarian sees the full
+#          amount before collecting.
+# Inputs: ma_sv: Optional student id filter.
+#         page: One-based page number.
+#         page_size: Rows per page, bounded by config.MAX_PAGE_SIZE.
+#         current_user: Authenticated librarian enforced by JWT dependency.
+#         db: Database session supplied by get_db.
+# Returns: Paginated fine rows plus the summed debt of all matching rows.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+@router.get("/fines", response_model=FineListResponseDTO)
+def list_fines(
+    ma_sv: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    current_user: dict[str, Any] = Depends(get_current_librarian),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return loan_service.list_fines(db, ma_sv, page, page_size)
+
+
+# ********************************************************************
+# Purpose: Payment history of the last PAYMENT_HISTORY_DAYS days for the counter,
+#          covering both counter collections and student self-transfers. Static
+#          path registered before the dynamic /{ma_phieu} routes.
+# Inputs: current_user: Authenticated librarian enforced by JWT dependency.
+#         db: Database session supplied by get_db.
+# Returns: Settled fines with collector, method and payment time.
+# Author: Sirinne
+# last modified:
+# ********************************************************************
+@router.get("/fines/history", response_model=list[PaymentHistoryItemDTO])
+def list_fine_history(
+    current_user: dict[str, Any] = Depends(get_current_librarian),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return loan_service.list_payment_history(db, None)
+
+
 # Ticket 08: static counter paths stay above the dynamic /{ma_phieu} routes.
 
 RETURN_ERRORS: dict[str, tuple[int, str, str]] = {
@@ -214,6 +259,21 @@ RETURN_ERRORS: dict[str, tuple[int, str, str]] = {
         status.HTTP_400_BAD_REQUEST,
         loan_service.INVALID_CONDITION,
         "Tình trạng sách trả không hợp lệ.",
+    ),
+    loan_service.FINE_BEFORE_RETURN: (
+        status.HTTP_400_BAD_REQUEST,
+        loan_service.FINE_BEFORE_RETURN,
+        "Sách chưa được trả. Vui lòng trả sách trước khi thu tiền phạt.",
+    ),
+    loan_service.ALREADY_PAID: (
+        status.HTTP_400_BAD_REQUEST,
+        loan_service.ALREADY_PAID,
+        "Khoản phạt này đã được thanh toán.",
+    ),
+    loan_service.NO_FINE: (
+        status.HTTP_400_BAD_REQUEST,
+        loan_service.NO_FINE,
+        "Bản sao này không có khoản phạt nào cần thu.",
     ),
 }
 
@@ -521,12 +581,13 @@ def handover_loan(
 
 # ******************************************************************
 # Purpose: Confirm payment of one line item's fine independently of its return
-#          status, translating service failures into Vietnamese HTTP errors.
+#          status, recording the collecting librarian, and translate service
+#          failures into Vietnamese HTTP errors.
 # Inputs: ma_phieu: Loan id from the path.
 #         ma_ban_sao: Copy barcode from the path.
-#         current_user: Authenticated staff user enforced by JWT dependency.
+#         current_user: Authenticated librarian enforced by JWT dependency.
 #         db: Database session supplied by get_db.
-# Returns: The fine status and unchanged return status, or a translated error.
+# Returns: The paid fine with its amount and payment audit, or a translated error.
 # Author: Sirinne
 # last modified:
 # ******************************************************************
@@ -534,10 +595,10 @@ def handover_loan(
 def pay_fine(
     ma_phieu: str,
     ma_ban_sao: str,
-    current_user: dict[str, Any] = Depends(get_current_staff),
+    current_user: dict[str, Any] = Depends(get_current_librarian),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        return loan_service.pay_fine(db, ma_phieu, ma_ban_sao)
+        return loan_service.pay_fine(db, ma_phieu, ma_ban_sao, current_user["user_id"])
     except loan_service.LoanError as exc:
         raise _return_error(exc) from exc

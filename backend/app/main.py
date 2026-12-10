@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import CORS_ORIGINS
 from .database import init_db
 from .jobs.scheduler import shutdown_scheduler, start_scheduler
-from .routers import admin, auth, books, loans, notifications
+from .routers import admin, auth, books, loans, notifications, students
 
 
 # ******************************************************************
@@ -43,6 +43,7 @@ app.include_router(books.router)
 app.include_router(loans.router)
 app.include_router(notifications.router)
 app.include_router(admin.router)
+app.include_router(students.router)
 
 
 # ******************************************************************

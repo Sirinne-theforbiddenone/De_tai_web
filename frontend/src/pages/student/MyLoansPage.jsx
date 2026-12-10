@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import endpoints from '../../api/endpoints'
 import ConfirmModal from '../../components/ConfirmModal'
 import LoanStepper from '../../components/LoanStepper'
@@ -132,21 +132,51 @@ function LoanCard({ loan, showStepper, showCancel, onRequestCancel }) {
 }
 
 export default function MyLoansPage() {
-  const [data, setData] = useState({ active: [], history: [] })
+  const [data, setData] = useState({ active: [], history: [], tong_no: 0 })
+  const [card, setCard] = useState(null)
+  const [fines, setFines] = useState([])
+  const [payments, setPayments] = useState([])
   const [tab, setTab] = useState('active')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [cancelTarget, setCancelTarget] = useState(null)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState('')
+  // Card request dialog.
+  const [cardOpen, setCardOpen] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [cardBusy, setCardBusy] = useState(false)
+  const [cardError, setCardError] = useState('')
+  // Simulated bank transfer.
+  const [payTarget, setPayTarget] = useState(null)
+  const [payBusy, setPayBusy] = useState(false)
+  const [payError, setPayError] = useState('')
+  const [payNotice, setPayNotice] = useState('')
+
+  // ******************************************************************
+  // Purpose: Reload everything the page shows after an action changes state:
+  //          loans, card status, unpaid fines and the payment history.
+  // Inputs: None.
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  const refresh = useCallback(async () => {
+    const [loans, cardRes, finesRes, payRes] = await Promise.all([
+      endpoints.myLoans(),
+      endpoints.myCard(),
+      endpoints.myFines(),
+      endpoints.myPayments(),
+    ])
+    setData(loans.data)
+    setCard(cardRes.data)
+    setFines(finesRes.data)
+    setPayments(payRes.data)
+  }, [])
 
   useEffect(() => {
     let active = true
-    endpoints
-      .myLoans()
-      .then((response) => {
-        if (active) setData(response.data)
-      })
+    refresh()
       .catch(() => {
         if (active) setError('Không tải được danh sách sách đã mượn.')
       })
@@ -156,17 +186,14 @@ export default function MyLoansPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [refresh])
 
   async function handleCancelConfirm() {
     setCancelling(true)
     setCancelError('')
     try {
       await endpoints.cancelLoan(cancelTarget.MaPhieu)
-      setData((current) => ({
-        ...current,
-        active: current.active.filter((loan) => loan.MaPhieu !== cancelTarget.MaPhieu),
-      }))
+      await refresh()
       setCancelTarget(null)
     } catch (err) {
       setCancelError(
@@ -174,6 +201,63 @@ export default function MyLoansPage() {
       )
     } finally {
       setCancelling(false)
+    }
+  }
+
+  // ******************************************************************
+  // Purpose: Submit a library-card request with the phone number the card needs.
+  // Inputs: None; the form state supplies the phone number.
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  async function confirmCardRequest() {
+    if (!phone.trim()) {
+      setCardError('Vui lòng nhập số điện thoại để tạo thẻ.')
+      return
+    }
+    setCardBusy(true)
+    setCardError('')
+    try {
+      await endpoints.requestCard(phone.trim())
+      setCardOpen(false)
+      await refresh()
+    } catch (err) {
+      setCardError(
+        err.response?.data?.detail?.message || 'Không gửi được yêu cầu cấp thẻ.'
+      )
+    } finally {
+      setCardBusy(false)
+    }
+  }
+
+  // ******************************************************************
+  // Purpose: Run the simulated bank transfer for one unpaid fine and refresh the
+  //          debt, fine list and payment history afterwards.
+  // Inputs: None; payTarget holds the fine being settled.
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  async function confirmSelfPay() {
+    setPayBusy(true)
+    setPayError('')
+    try {
+      const response = await endpoints.selfPayFine(
+        payTarget.MaPhieu,
+        payTarget.MaBanSao,
+      )
+      setPayNotice(
+        `Đã thanh toán ${response.data.TienPhat.toLocaleString('vi-VN')}đ cho phiếu ${payTarget.MaPhieu}.`,
+      )
+      setPayTarget(null)
+      await refresh()
+    } catch (err) {
+      setPayError(
+        err.response?.data?.detail?.message || 'Không thực hiện được thanh toán.'
+      )
+    } finally {
+      setPayBusy(false)
     }
   }
 
@@ -186,7 +270,7 @@ export default function MyLoansPage() {
       <div>
         <h1 className="page-title">Phiếu mượn của tôi</h1>
         <p className="page-subtitle">
-          Theo dõi tiến trình yêu cầu mượn và lịch sử giao dịch của bạn.
+          Theo dõi tiến trình yêu cầu mượn, thẻ thư viện và các khoản phạt của bạn.
         </p>
       </div>
 
@@ -194,6 +278,108 @@ export default function MyLoansPage() {
         <p role="alert" className="alert-error">
           {error}
         </p>
+      )}
+
+      {payNotice && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+          {payNotice}
+        </p>
+      )}
+
+      {card && (
+        <div className="card-pad enter-top">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-slate-900">Thẻ thư viện</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Hạn sử dụng: {formatDate(card.NgayHetHanThe)}
+                {card.SDT ? ` · SĐT: ${card.SDT}` : ''}
+              </p>
+            </div>
+            {card.PendingRequestId ? (
+              <span className="status-pill bg-amber-100 text-amber-800">
+                Đang chờ duyệt cấp thẻ
+              </span>
+            ) : card.IsExpired ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setPhone(card.SDT ?? '')
+                  setCardError('')
+                  setCardOpen(true)
+                }}
+              >
+                Yêu cầu cấp thẻ
+              </button>
+            ) : (
+              <span className="status-pill bg-emerald-100 text-emerald-800">
+                Thẻ còn hạn
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {data.tong_no > 0 && (
+        <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          Bạn đang nợ tiền phạt:{' '}
+          <strong>{data.tong_no.toLocaleString('vi-VN')}đ</strong>. Bạn có thể nộp
+          trực tuyến bên dưới hoặc tại quầy thủ thư.
+        </p>
+      )}
+
+      {fines.length > 0 && (
+        <div className="card enter-bottom overflow-x-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 text-sm">
+            <span className="font-semibold text-slate-900">
+              Phạt chưa thanh toán
+            </span>
+            <span className="text-slate-600">{fines.length} khoản</span>
+          </div>
+          <table className="w-full text-left text-sm">
+            <thead className="table-head">
+              <tr>
+                <th className="table-cell">Sách</th>
+                <th className="table-cell">Hạn trả</th>
+                <th className="table-cell">Số tiền</th>
+                <th className="table-cell">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fines.map((fine) => (
+                <tr
+                  key={`${fine.MaPhieu}-${fine.MaBanSao}`}
+                  className="border-t border-slate-100"
+                >
+                  <td className="table-cell">
+                    {fine.TenSach ?? '—'}
+                    <span className="block text-xs text-slate-500">
+                      {fine.MaPhieu}
+                    </span>
+                  </td>
+                  <td className="table-cell">{formatDate(fine.HanTra)}</td>
+                  <td className="table-cell font-semibold text-red-600">
+                    {fine.TienPhat.toLocaleString('vi-VN')}đ
+                  </td>
+                  <td className="table-cell">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={payBusy}
+                      onClick={() => {
+                        setPayError('')
+                        setPayTarget(fine)
+                      }}
+                    >
+                      Nộp phạt
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <div className="flex gap-2 border-b enter-top">
@@ -219,9 +405,71 @@ export default function MyLoansPage() {
         >
           Lịch sử (3 tháng gần nhất)
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('payments')}
+          className={`px-4 py-2 text-sm font-medium ${
+            tab === 'payments'
+              ? 'border-b-2 border-primary text-primary'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Lịch sử nộp phạt
+        </button>
       </div>
 
-      {loans.length === 0 ? (
+      {tab === 'payments' ? (
+        <div className="card enter-bottom overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="table-head">
+              <tr>
+                <th className="table-cell">Ngày nộp</th>
+                <th className="table-cell">Sách</th>
+                <th className="table-cell">Số tiền</th>
+                <th className="table-cell">Phương thức</th>
+                <th className="table-cell">Người thu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="table-cell text-center text-slate-500">
+                    Chưa có khoản thanh toán nào trong 15 ngày gần nhất.
+                  </td>
+                </tr>
+              ) : (
+                payments.map((payment) => (
+                  <tr
+                    key={`${payment.MaPhieu}-${payment.MaBanSao}`}
+                    className="border-t border-slate-100"
+                  >
+                    <td className="table-cell">
+                      {formatDate(payment.NgayThanhToan)}
+                    </td>
+                    <td className="table-cell">
+                      {payment.TenSach ?? '—'}
+                      <span className="block text-xs text-slate-500">
+                        {payment.MaPhieu}
+                      </span>
+                    </td>
+                    <td className="table-cell font-semibold text-slate-900">
+                      {payment.TienPhat.toLocaleString('vi-VN')}đ
+                    </td>
+                    <td className="table-cell">
+                      {payment.PhuongThuc === 'ChuyenKhoan'
+                        ? 'Chuyển khoản'
+                        : 'Tiền mặt'}
+                    </td>
+                    <td className="table-cell">
+                      {payment.TenTT ?? 'Sinh viên tự nộp'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : loans.length === 0 ? (
         <p className="card enter-bottom p-8 text-center text-slate-500">
           {tab === 'active' ? 'Bạn chưa có yêu cầu mượn nào.' : 'Không có lịch sử trong 3 tháng gần nhất.'}
         </p>
@@ -239,6 +487,135 @@ export default function MyLoansPage() {
               }}
             />
           ))}
+        </div>
+      )}
+
+      {cardOpen && (
+        <div
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Yêu cầu cấp thẻ thư viện"
+        >
+          <div className="card modal-animate w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-slate-900">
+              Yêu cầu cấp thẻ thư viện
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Thẻ hiện đã hết hạn. Điền đủ thông tin để thủ thư tạo thẻ mới.
+            </p>
+            <dl className="mt-4 space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Mã sinh viên</dt>
+                <dd className="font-medium">{card?.MaSV}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Họ tên</dt>
+                <dd className="font-medium">{card?.TenSV}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Email</dt>
+                <dd className="font-medium">{card?.Email}</dd>
+              </div>
+            </dl>
+            <label className="field-label mt-4" htmlFor="card_phone">
+              Số điện thoại
+            </label>
+            <input
+              id="card_phone"
+              className="input-field"
+              placeholder="VD: 0901234567"
+              value={phone}
+              onChange={(event) => {
+                setPhone(event.target.value)
+                setCardError('')
+              }}
+            />
+            {cardError && (
+              <p role="alert" className="alert-error mt-3">
+                {cardError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={cardBusy}
+                onClick={() => setCardOpen(false)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={cardBusy}
+                onClick={confirmCardRequest}
+              >
+                {cardBusy ? 'Đang gửi...' : 'Gửi yêu cầu'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {payTarget && (
+        <div
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chuyển khoản thanh toán phạt"
+        >
+          <div className="card modal-animate w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-slate-900">
+              Chuyển khoản ngân hàng
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Giao dịch mô phỏng — không phát sinh tiền thật.
+            </p>
+            <dl className="mt-4 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Ngân hàng</dt>
+                <dd className="font-medium">Ngân hàng Mô phỏng LMS</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Số tài khoản</dt>
+                <dd className="font-mono">LMS-THUVIEN-0001</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-600">Nội dung</dt>
+                <dd className="font-mono">{payTarget.MaPhieu}</dd>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-2">
+                <dt className="font-semibold text-slate-900">Số tiền</dt>
+                <dd className="font-bold text-red-600">
+                  {payTarget.TienPhat.toLocaleString('vi-VN')}đ
+                </dd>
+              </div>
+            </dl>
+            {payError && (
+              <p role="alert" className="alert-error mt-3">
+                {payError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={payBusy}
+                onClick={() => setPayTarget(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={payBusy}
+                onClick={confirmSelfPay}
+              >
+                {payBusy ? 'Đang xử lý...' : 'Xác nhận chuyển khoản'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

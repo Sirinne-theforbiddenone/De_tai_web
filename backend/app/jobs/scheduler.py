@@ -18,6 +18,7 @@ ESCALATION_WARNING = "[CẢNH BÁO NGHIÊM TRỌNG - QUÁ HẠN > 30 NGÀY]"
 FINISHED_STATUSES = ("DaTraHet", "DaHuy")
 UNRETURNED_STATUS = "ChuaTra"
 UNPAID_STATUS = "ChuaThanhToan"
+PAID_STATUS = "DaThanhToan"
 
 _scheduler: BackgroundScheduler | None = None
 
@@ -111,6 +112,10 @@ def create_overdue_fines(db: Session, today: date | None = None) -> int:
 
     touched = 0
     for item, loan in overdue_items:
+        # Never reopen a fine that was already collected: paying it again is the
+        # worst bug this job could cause.
+        if item.TrangThaiPhat == PAID_STATUS:
+            continue
         days_late = (today - loan.HanTra).days
         fine = days_late * config.OVERDUE_FINE_PER_DAY
         # A lost/damaged fee already recorded on this item must not be overwritten.

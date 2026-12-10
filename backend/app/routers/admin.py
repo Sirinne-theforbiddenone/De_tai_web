@@ -13,6 +13,7 @@ from ..database import get_db
 from ..jobs.scheduler import run_daily_jobs
 from ..schemas.dto import (
     AuditLogDTO,
+    CardRequestDTO,
     JobsRunResultDTO,
     PaginatedResponse,
     StaffCreateRequest,
@@ -22,7 +23,7 @@ from ..schemas.dto import (
     StudentDTO,
     StudentUpdateRequest,
 )
-from ..services import admin_service
+from ..services import admin_service, student_service
 from ..utils.security import get_current_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -220,3 +221,86 @@ def list_audit_logs(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return admin_service.list_audit_logs(db, page, page_size)
+
+
+# ******************************************************************
+# Purpose: Translate a student-service failure into a Vietnamese HTTP error.
+# Inputs: error: StudentServiceError raised while handling a card request.
+# Returns: HTTPException with 404 for a missing request and 400 otherwise.
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+def _card_error(error: student_service.StudentServiceError) -> HTTPException:
+    http_status = (
+        status.HTTP_404_NOT_FOUND
+        if error.code == student_service.NOT_FOUND
+        else status.HTTP_400_BAD_REQUEST
+    )
+    return HTTPException(
+        status_code=http_status,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+# ******************************************************************
+# Purpose: List library-card requests for the admin approval queue.
+# Inputs: status: Optional status filter; empty returns every request.
+#         current_user: Authenticated admin enforced by get_current_admin.
+#         db: Database session supplied by get_db.
+# Returns: Card requests with the student data needed to issue the card.
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+@router.get("/card-requests", response_model=list[CardRequestDTO])
+def list_card_requests(
+    status_filter: str | None = Query(None, alias="status"),
+    current_user: dict[str, Any] = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return student_service.list_card_requests(db, status_filter)
+
+
+# ******************************************************************
+# Purpose: Approve a card request, issuing a new card and notifying the student.
+# Inputs: ma_yeu_cau: Request id from the path.
+#         current_user: Authenticated admin enforced by get_current_admin.
+#         db: Database session supplied by get_db.
+# Returns: The updated request with the new expiry date.
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+@router.post("/card-requests/{ma_yeu_cau}/approve", response_model=CardRequestDTO)
+def approve_card_request(
+    ma_yeu_cau: int,
+    current_user: dict[str, Any] = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return student_service.approve_card_request(
+            db, ma_yeu_cau, current_user["user_id"]
+        )
+    except student_service.StudentServiceError as error:
+        raise _card_error(error) from error
+
+
+# ******************************************************************
+# Purpose: Reject a card request so the student can submit a corrected one.
+# Inputs: ma_yeu_cau: Request id from the path.
+#         current_user: Authenticated admin enforced by get_current_admin.
+#         db: Database session supplied by get_db.
+# Returns: The updated request.
+# Author: Sirinne
+# last modified:
+# ******************************************************************
+@router.post("/card-requests/{ma_yeu_cau}/reject", response_model=CardRequestDTO)
+def reject_card_request(
+    ma_yeu_cau: int,
+    current_user: dict[str, Any] = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return student_service.reject_card_request(
+            db, ma_yeu_cau, current_user["user_id"]
+        )
+    except student_service.StudentServiceError as error:
+        raise _card_error(error) from error

@@ -20,6 +20,12 @@ const ACTION_LABELS = {
   Xoa: 'Xóa',
 }
 
+const CARD_STATUS_LABELS = {
+  ChoDuyet: 'Chờ duyệt',
+  DaDuyet: 'Đã duyệt',
+  TuChoi: 'Bị từ chối',
+}
+
 function messageOf(error, fallback) {
   return error.response?.data?.detail?.message || fallback
 }
@@ -194,6 +200,7 @@ export default function UsersPage() {
   const [notice, setNotice] = useState('')
   const [modal, setModal] = useState(null)
   const [running, setRunning] = useState(false)
+  const [cardRequests, setCardRequests] = useState([])
 
   const loadStudents = useCallback(async () => {
     try {
@@ -222,11 +229,29 @@ export default function UsersPage() {
     }
   }, [page])
 
+  // ******************************************************************
+  // Purpose: Load the library-card request queue for admin review.
+  // Inputs: None.
+  // Returns: None; the result replaces the request state.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  const loadCardRequests = useCallback(async () => {
+    try {
+      const response = await endpoints.adminCardRequests()
+      setCardRequests(response.data)
+      setError('')
+    } catch (loadError) {
+      setError(messageOf(loadError, 'Không tải được yêu cầu cấp thẻ.'))
+    }
+  }, [])
+
   useEffect(() => {
     if (tab === 'students') loadStudents()
     else if (tab === 'staff') loadStaff()
+    else if (tab === 'cards') loadCardRequests()
     else loadLogs()
-  }, [tab, loadStudents, loadStaff, loadLogs])
+  }, [tab, loadStudents, loadStaff, loadCardRequests, loadLogs])
 
   function switchTab(nextTab) {
     setTab(nextTab)
@@ -278,8 +303,32 @@ export default function UsersPage() {
     }
   }
 
-  async function triggerJobs() {
-    setRunning(true)
+  // ******************************************************************
+  // Purpose: Approve or reject one card request and refresh the queue.
+  // Inputs: maYeuCau: Request id being decided.
+  //         action: Either "approve" or "reject".
+  // Returns: None.
+  // Author: Sirinne
+  // last modified:
+  // ******************************************************************
+  async function decideCard(maYeuCau, action) {
+    try {
+      await (action === 'approve'
+        ? endpoints.approveCardRequest(maYeuCau)
+        : endpoints.rejectCardRequest(maYeuCau))
+      setNotice(
+        action === 'approve'
+          ? `Đã duyệt và cấp thẻ cho yêu cầu #${maYeuCau}.`
+          : `Đã từ chối yêu cầu #${maYeuCau}.`,
+      )
+      setError('')
+      loadCardRequests()
+    } catch (cardError) {
+      setError(messageOf(cardError, 'Không xử lý được yêu cầu cấp thẻ.'))
+    }
+  }
+
+  async function triggerJobs() {    setRunning(true)
     try {
       const response = await endpoints.runAdminJobs()
       setNotice(
@@ -323,6 +372,7 @@ export default function UsersPage() {
         {[
           ['students', 'Sinh viên'],
           ['staff', 'Nhân viên'],
+          ['cards', 'Yêu cầu cấp thẻ'],
           ['logs', 'Nhật ký kho'],
         ].map(([value, label]) => (
           <button
@@ -546,6 +596,66 @@ export default function UsersPage() {
             unit="bản ghi"
             onPageChange={setPage}
           />
+        </section>
+      )}
+
+      {tab === 'cards' && (
+        <section className="card-pad enter-bottom overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead className="table-head">
+              <tr>
+                <th className={TH_CLASS}>Ngày yêu cầu</th>
+                <th className={TH_CLASS}>Mã SV</th>
+                <th className={TH_CLASS}>Họ tên</th>
+                <th className={TH_CLASS}>Email</th>
+                <th className={TH_CLASS}>SĐT</th>
+                <th className={TH_CLASS}>Trạng thái</th>
+                <th className={TH_CLASS}>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {cardRequests.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className={TD_CLASS}>
+                    Không có yêu cầu cấp thẻ nào.
+                  </td>
+                </tr>
+              ) : (
+                cardRequests.map((request) => (
+                  <tr key={request.MaYeuCau}>
+                    <td className={TD_CLASS}>{formatTime(request.NgayYeuCau)}</td>
+                    <td className={TD_CLASS}>{request.MaSV}</td>
+                    <td className={TD_CLASS}>{request.TenSV}</td>
+                    <td className={TD_CLASS}>{request.Email}</td>
+                    <td className={TD_CLASS}>{request.SDT ?? '—'}</td>
+                    <td className={TD_CLASS}>
+                      {CARD_STATUS_LABELS[request.TrangThai] ?? request.TrangThai}
+                    </td>
+                    <td className={TD_CLASS}>
+                      {request.TrangThai === 'ChoDuyet' && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            className={BUTTON_CLASS}
+                            onClick={() => decideCard(request.MaYeuCau, 'approve')}
+                          >
+                            Duyệt
+                          </button>
+                          <button
+                            type="button"
+                            className={LIGHT_BUTTON_CLASS}
+                            onClick={() => decideCard(request.MaYeuCau, 'reject')}
+                          >
+                            Từ chối
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </section>
       )}
 

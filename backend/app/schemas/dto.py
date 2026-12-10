@@ -265,6 +265,9 @@ class MyLoansResponseDTO(BaseModel):
 
     active: list[MyLoanDTO]
     history: list[MyLoanDTO]
+    # Total unpaid fines across every loan, including ones outside the history
+    # window, so the student can see why borrowing is blocked.
+    tong_no: int = 0
 
 
 class CancelLoanResponseDTO(BaseModel):
@@ -442,6 +445,98 @@ class PayResponseDTO(BaseModel):
     MaBanSao: str
     TrangThaiTra: str
     TrangThaiPhat: str
+    TienPhat: int
+    NgayThanhToan: datetime | None = None
+    MaTTThu: str | None = None
+    PhuongThuc: str | None = None
+
+
+class FineItemDTO(BaseModel):
+    """One unpaid fine with the student and title needed to collect it."""
+
+    MaPhieu: str
+    MaBanSao: str
+    MaSV: str
+    TenSV: str
+    TenSach: str | None = None
+    TienPhat: int
+    LyDoPhat: str | None = None
+    HanTra: date | None = None
+
+
+class FineListResponseDTO(BaseModel):
+    """Paginated unpaid fines plus the total debt of the whole filter."""
+
+    items: list[FineItemDTO]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    tong_tien: int
+
+
+# Student self-service: registration, card requests and self-payment.
+
+
+class RegisterRequestDTO(BaseModel):
+    """Public self-registration; no card data is accepted here."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ma_sv: str = Field(min_length=1, max_length=30)
+    ten_sv: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=6, max_length=72)
+
+
+class CardStatusDTO(BaseModel):
+    """The student's card state plus any request already in flight."""
+
+    MaSV: str
+    TenSV: str
+    Email: str
+    SDT: str | None = None
+    NgayHetHanThe: date
+    IsExpired: bool
+    PendingRequestId: int | None = None
+
+
+class CardRequestCreateDTO(BaseModel):
+    """Card request body; the phone number is part of the card data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sdt: str = Field(min_length=1, max_length=20)
+
+
+class CardRequestDTO(BaseModel):
+    """One card request as seen by the student or the admin queue."""
+
+    MaYeuCau: int
+    MaSV: str
+    TenSV: str
+    Email: str
+    SDT: str | None = None
+    TrangThai: str
+    NgayYeuCau: datetime
+    NgayDuyet: datetime | None = None
+    MaTT: str | None = None
+    NgayHetHanThe: date
+
+
+class PaymentHistoryItemDTO(BaseModel):
+    """A settled fine inside the payment-history window."""
+
+    MaPhieu: str
+    MaBanSao: str
+    MaSV: str
+    TenSV: str
+    TenSach: str | None = None
+    TienPhat: int
+    NgayThanhToan: datetime
+    PhuongThuc: str | None = None
+    MaTTThu: str | None = None
+    TenTT: str | None = None
 
 
 # Ticket 09: overdue tracking and manual job trigger DTOs.

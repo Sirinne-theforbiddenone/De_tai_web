@@ -131,6 +131,12 @@ class ChiTietPhieuMuon(Base):
         index=True,
     )
     LyDoPhat = Column(Text, nullable=True)
+    # Payment audit: who collected the fine and when. Both stay NULL until the
+    # fine is actually paid, which is what makes a payment traceable later.
+    NgayThanhToan = Column(DateTime, nullable=True)
+    MaTTThu = Column(String(30), ForeignKey("ThuThu.MaTT"), nullable=True)
+    # TienMat (counter) or ChuyenKhoan (student self-service simulation).
+    PhuongThuc = Column(String(20), nullable=True)
 
 
 class QuanLyKho(Base):
@@ -166,3 +172,26 @@ class ThongBao(Base):
     NoiDung = Column(Text, nullable=False)
     DaDoc = Column(Boolean, nullable=False, server_default=text("0"))
     ThoiGian = Column(DateTime, nullable=False, server_default=func.current_timestamp())
+
+
+class YeuCauCapThe(Base):
+    """Student request for a new or renewed library card."""
+
+    __tablename__ = "YeuCauCapThe"
+
+    MaYeuCau = Column(Integer, primary_key=True, autoincrement=True)
+    MaSV = Column(
+        String(30),
+        ForeignKey("SinhVien.MaSV", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    TrangThai = Column(
+        String(20),
+        nullable=False,
+        server_default=text("'ChoDuyet'"),
+        index=True,
+    )
+    NgayYeuCau = Column(DateTime, nullable=False, server_default=func.current_timestamp())
+    NgayDuyet = Column(DateTime, nullable=True)
+    MaTT = Column(String(30), ForeignKey("ThuThu.MaTT"), nullable=True)
